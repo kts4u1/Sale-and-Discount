@@ -1,5 +1,5 @@
 import { brandPromotionDeals, type BrandPromotionFile } from './brand.ts';
-import { cvsNearby, type CvsSummary } from './cvs.ts';
+import { currentCvs, cvsNearby, type CvsSummary } from './cvs.ts';
 import {
   computeDealTiming,
   distanceMeters,
@@ -233,7 +233,8 @@ export function assembleSearch(input: AssembleInput): { response: SearchResponse
       sources: input.sources,
       stats: computeStats(views, filtered, query, storeMap.size),
       sampleIncluded: input.includeSample,
-      ...(input.cvs?.length ? { catalogs: cvsNearby(input.cvs, realStores) } : {}),
+      // 지난달 목록은 행사가 끝났으므로 이번 달(한국 시간) 것만
+      ...(input.cvs?.length ? { catalogs: cvsNearby(currentCvs(input.cvs, now.date), realStores) } : {}),
     },
   };
 }

@@ -171,6 +171,17 @@ describe('편의점 행사 · 장바구니 계산', () => {
       sources: [],
       cvs: [cvsSummary(catalog), { ...cvsSummary(catalog), brand: '세븐일레븐' }],
     });
+    // 지난달 목록은 쓰지 않는다
+    const nextMonth = assembleSearch({
+      query: { lat: 37.5, lng: 127, radius: 1000 },
+      now: kstNow(new Date('2027-01-02T03:00:00Z')),
+      includeSample: false,
+      storeLists: [[store('a', '이마트24 역삼점', 37.503)]],
+      deals: [],
+      sources: [],
+      cvs: [cvsSummary(catalog)],
+    });
+    expect(nextMonth.response.catalogs).toEqual([]);
     expect(response.catalogs).toEqual([
       expect.objectContaining({
         brand: '이마트24',
