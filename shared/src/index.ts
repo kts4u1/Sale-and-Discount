@@ -9,6 +9,8 @@ export * from './sample.ts';
 export * from './brand.ts';
 export * from './goodprice.ts';
 export * from './kca.ts';
+export * from './cvs.ts';
+export * from './basket.ts';
 export * from './search.ts';
 export * from './status.ts';
 export * from './address.ts';

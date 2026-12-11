@@ -7,8 +7,11 @@ import {
   kcaBrandPromotions,
   kcaChainTileFile,
   kcaChainTilesForCircle,
+  kcaBasket,
   kcaCompare,
   kcaDeals,
+  currentCvs,
+  cvsSearch,
   kcaNearbyStores,
   kcaTileFile,
   kcaTilesForCircle,
@@ -18,6 +21,10 @@ import {
   type CategoryId,
   type Deal,
   type BrandPromotion,
+  type BasketItem,
+  type BasketStore,
+  type CvsCatalog,
+  type CvsFile,
   type KcaBrandFile,
   type KcaChainTileFile,
   type KcaManifest,
@@ -303,6 +310,7 @@ export class KcaSource {
   private loaded?: Promise<Loaded | null>;
   private checkedAt = 0;
   private tiles = new Map<string, Promise<KcaTileFile | null>>();
+  private cvsFile?: Promise<CvsFile | null>;
 
   constructor(private readonly dir: string) {}
 
@@ -325,6 +333,7 @@ export class KcaSource {
     if (current && current.mtime === mtime) return this.loaded!;
     this.tiles.clear();
     this.chainTileCache.clear();
+    this.cvsFile = undefined;
     this.loaded = (async () => {
       if (!mtime) return null;
       const manifest = await readJson<KcaManifest>(manifestPath);
@@ -392,6 +401,37 @@ export class KcaSource {
       stores: r.nearby.map((n) => n.store),
       manifest: r.loaded.manifest,
     };
+  }
+
+  /** 편의점 이달의 행사 목록 (이번 달 것만) */
+  private async cvs(): Promise<CvsFile | null> {
+    const loaded = await this.load();
+    if (!loaded?.manifest.cvs?.length) return null;
+    this.cvsFile ??= readJson<CvsFile>(path.join(this.dir, 'cvs.json')).then((v) => v ?? null);
+    const file = await this.cvsFile;
+    return file ? { ...file, catalogs: currentCvs(file.catalogs, kstNow().date) } : null;
+  }
+
+  /** 검색어와 맞는 편의점 행사 상품 */
+  async cvsSearch(q: string): Promise<BrandPromotion[]> {
+    const file = await this.cvs();
+    return file ? cvsSearch(file, q) : [];
+  }
+
+  /** 한 편의점 체인의 이달 행사 전체 */
+  async catalog(brand: string): Promise<CvsCatalog | null> {
+    return (await this.cvs())?.catalogs.find((c) => c.brand === brand) ?? null;
+  }
+
+  /** 장바구니 최저가 */
+  async basket(
+    center: LatLng,
+    radius: number,
+    ids: string[],
+  ): Promise<{ items: BasketItem[]; stores: BasketStore[]; manifest: KcaManifest } | null> {
+    const r = await this.nearby(center, radius);
+    if (!r) return null;
+    return { ...kcaBasket(r.nearby, r.loaded.products, ids), manifest: r.loaded.manifest };
   }
 
   /** 본사(전국 공통) 가격의 할인·1+1 → 브랜드 행사 */

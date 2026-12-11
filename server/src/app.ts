@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
 import {
   DEFAULT_RADIUS,
   RADIUS_OPTIONS,
   SOURCE_LABELS,
+  cvsSourceStatus,
   type AppConfig,
   type GeocodeResult,
   type ReverseGeocodeResult,
@@ -120,6 +122,7 @@ export function createApp(config: AppConfigEnv, deps: AppDeps = createDeps(confi
         sampleDefault: sampleDefault(config),
         sources: [
           kcaStatus(await sources.kca.manifest()),
+          cvsSourceStatus((await sources.kca.manifest())?.cvs),
           s('community', true),
           s('brand', (await sources.brand.count()) > 0),
           s('goodprice', (await sources.goodprice.count()) > 0),
@@ -201,6 +204,34 @@ export function createApp(config: AppConfigEnv, deps: AppDeps = createDeps(confi
       }
       const { lat, lng, radius, q } = parsed.data;
       res.json(await search.compare({ lat, lng }, radius, q));
+    }),
+  );
+
+  app.get(
+    '/api/basket',
+    wrap(async (req, res) => {
+      const parsed = pointSchema.extend({ ids: z.string().max(400) }).safeParse(req.query);
+      if (!parsed.success) return badRequest(res, formatZodError(parsed.error));
+      const { lat, lng, radius, ids } = parsed.data;
+      const list = ids
+        .split(',')
+        .map((v) => v.trim())
+        .filter((v) => /^[\w-]{1,20}$/.test(v))
+        .slice(0, 30);
+      res.json(await search.basket({ lat, lng }, radius, list));
+    }),
+  );
+
+  app.get(
+    '/api/catalog',
+    wrap(async (req, res) => {
+      const brand = typeof req.query.brand === 'string' ? req.query.brand.slice(0, 30) : '';
+      const catalog = brand ? await sources.kca.catalog(brand) : null;
+      if (!catalog) {
+        res.status(404).json({ error: '이번 달 행사 목록이 없습니다' });
+        return;
+      }
+      res.json(catalog);
     }),
   );
 

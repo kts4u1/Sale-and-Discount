@@ -1,4 +1,5 @@
 import { brandPromotionDeals, type BrandPromotionFile } from './brand.ts';
+import { cvsNearby, type CvsSummary } from './cvs.ts';
 import {
   computeDealTiming,
   distanceMeters,
@@ -157,6 +158,8 @@ export interface AssembleInput {
   sources: SourceStatus[];
   /** 응답에 담을 최대 매장 수 */
   maxStores?: number;
+  /** 편의점 이달의 행사 요약 (주변 지점이 있으면 응답에 "이마트24 OO점 · 행사 N개" 로 담는다) */
+  cvs?: CvsSummary[];
 }
 
 export function withDistance(store: Store, center: { lat: number; lng: number }): StoreWithDistance {
@@ -230,6 +233,7 @@ export function assembleSearch(input: AssembleInput): { response: SearchResponse
       sources: input.sources,
       stats: computeStats(views, filtered, query, storeMap.size),
       sampleIncluded: input.includeSample,
+      ...(input.cvs?.length ? { catalogs: cvsNearby(input.cvs, realStores) } : {}),
     },
   };
 }

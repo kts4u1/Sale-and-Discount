@@ -64,7 +64,11 @@ export const DEAL_TYPES: DealTypeInfo[] = [
   { id: 'bundle', label: '묶음·세트', short: '세트', description: '세트/묶음 구매 할인' },
   { id: 'opening', label: '오픈이벤트', short: '오픈', description: '신규 오픈 기념 행사' },
   { id: 'good_price', label: '착한가격', short: '착한', description: '지자체 지정 착한가격업소' },
+  { id: 'price_drop', label: '가격인하', short: '인하', description: '지난 조사보다 가격이 내림' },
 ];
+
+/** 사용자가 직접 제보할 수 없는 종류 (자료에서 계산) */
+export const COMPUTED_DEAL_TYPES: DealTypeId[] = ['good_price', 'price_drop'];
 
 export const DEAL_TYPE_MAP: Record<DealTypeId, DealTypeInfo> = Object.fromEntries(
   DEAL_TYPES.map((t) => [t.id, t]),
@@ -84,6 +88,7 @@ export const SOURCE_LABELS: Record<SourceId, string> = {
   kca: '한국소비자원 참가격',
   community: '사용자 제보',
   brand: '브랜드 행사',
+  cvs: '편의점 이달의 행사',
   goodprice: '착한가격업소',
   sample: '샘플 데이터',
   osm: 'OpenStreetMap 매장',
@@ -95,6 +100,7 @@ export const DEAL_SOURCE_SHORT: Record<DealSource, string> = {
   kca: '참가격',
   community: '제보',
   brand: '브랜드',
+  cvs: '편의점',
   goodprice: '착한가격',
   sample: '샘플',
 };

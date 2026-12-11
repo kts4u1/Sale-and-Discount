@@ -4,6 +4,7 @@ import path from 'node:path';
 import { kstNow, type LatLng } from '@sale-radar/shared';
 import { PROJECT_ROOT, type AppConfigEnv } from './config.ts';
 import { readJson } from './lib/cache.ts';
+import { CVS_FETCHERS } from './cvs-events.ts';
 import { updateKcaSnapshot, type UpdateResult } from './kca-update.ts';
 import { KakaoSource } from './sources/kakao.ts';
 import { NominatimSource } from './sources/nominatim.ts';
@@ -48,6 +49,7 @@ export async function runKcaUpdate(config: AppConfigEnv, options: RunOptions = {
     offline: options.offline,
     overpassEndpoints: config.enableOsm ? config.overpassEndpoints : [],
     userAgent: config.userAgent,
+    cvsFetchers: config.enableCvs ? CVS_FETCHERS : [],
     log: options.log,
   });
 }

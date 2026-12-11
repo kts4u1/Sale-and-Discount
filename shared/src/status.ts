@@ -1,4 +1,6 @@
 import { SOURCE_LABELS } from './constants.ts';
+import { currentCvs, type CvsSummary } from './cvs.ts';
+import { kstNow } from './deal-utils.ts';
 import type { KcaManifest } from './kca.ts';
 import type { SourceId, SourceStatus } from './types.ts';
 
@@ -30,5 +32,21 @@ export function kcaStatus(manifest: KcaManifest | null, count = 0, now = Date.no
     message:
       `${manifest.inspectDay} 조사 기준 · 하루 한 번 자동 갱신` +
       (ageDays >= STALE_DAYS ? ` · ⚠️ ${ageDays}일 동안 갱신되지 않았어요` : ''),
+  });
+}
+
+/** 편의점 이달의 행사 목록 상태 */
+export function cvsSourceStatus(summaries: CvsSummary[] | undefined, count = 0, today = kstNow().date): SourceStatus {
+  const list = currentCvs(summaries ?? [], today);
+  if (list.length === 0) {
+    return sourceStatus('cvs', false, {
+      message: '이번 달 편의점 행사 목록을 아직 받지 못했어요 (하루 한 번 자동으로 받아요)',
+    });
+  }
+  return sourceStatus('cvs', true, {
+    count,
+    updatedAt: list.map((c) => c.fetchedAt).sort()[0],
+    baseDate: list[0].month,
+    message: `${list.map((c) => `${c.brand} ${c.count.toLocaleString()}개`).join(' · ')} · 검색하거나 주변 지점 카드를 누르면 보여요`,
   });
 }

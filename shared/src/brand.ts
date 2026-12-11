@@ -26,6 +26,8 @@ export interface BrandPromotion {
   source?: DealSource;
   /** 자료 갱신 시각 (ISO) */
   updatedAt?: string;
+  /** 상품 사진 */
+  imageUrl?: string;
 }
 
 export interface BrandPromotionFile {
@@ -41,6 +43,7 @@ const TYPE_TITLE: Partial<Record<DealTypeId, string>> = {
   gift: '증정',
   bundle: '묶음할인',
   coupon: '쿠폰',
+  price_drop: '가격인하',
 };
 
 /** 주변 매장 목록을 받아, 브랜드가 맞는 가장 가까운 매장에 행사를 붙인다 */
@@ -81,6 +84,7 @@ export function brandPromotionDeals(data: BrandPromotionFile, nearbyStores: Stor
       tags: [promo.brand, ...(promo.tags ?? [])],
       source: promo.source ?? 'brand',
       sourceUrl: promo.sourceUrl,
+      imageUrl: promo.imageUrl,
       otherStoreIds: others.map((s) => s.id),
       createdAt: promo.updatedAt ?? updatedAt,
       updatedAt: promo.updatedAt ?? updatedAt,

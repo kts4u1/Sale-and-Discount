@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import type { LatLng, PriceCompareResponse } from '@sale-radar/shared';
 import { api } from '../api.ts';
 import { formatDistance, formatPrice, formatRadius } from '../lib/format.ts';
+import { usePersistentState } from '../lib/storage.ts';
+import { Basket, type BasketEntry } from './Basket.tsx';
 
 interface Props {
   center: LatLng;
@@ -16,6 +18,13 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
   const [data, setData] = useState<PriceCompareResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [basket, setBasket] = usePersistentState<BasketEntry[]>('basket', []);
+  const area = Math.max(radius, 300);
+  const inBasket = (id: string) => basket.some((b) => b.id === id);
+  const toggleBasket = (entry: BasketEntry) =>
+    setBasket((list) =>
+      list.some((b) => b.id === entry.id) ? list.filter((b) => b.id !== entry.id) : [...list, entry].slice(-20),
+    );
 
   const run = async (term: string) => {
     if (!term.trim()) return;
@@ -23,7 +32,7 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
     setLoading(true);
     setError(undefined);
     try {
-      setData(await api.prices(center.lat, center.lng, Math.max(radius, 300), term.trim()));
+      setData(await api.prices(center.lat, center.lng, area, term.trim()));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -54,9 +63,9 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
               에서 "한국소비자원_생필품 가격 정보" 활용신청 (무료)
             </li>
             <li>
-              발급받은 인증키를 서버 <code>.env</code>의 <code>DATA_GO_KR_SERVICE_KEY</code>에 입력
+              발급받은 인증키를 GitHub 저장소 Secrets 의 <code>DATA_GO_KR_KEY</code>(또는 서버 <code>.env</code>)에 입력
             </li>
-            <li>서버를 다시 시작</li>
+            <li>데이터 업데이트를 한 번 실행 (이후 하루 한 번 자동)</li>
           </ol>
         </div>
       </div>
@@ -65,6 +74,13 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
 
   return (
     <div className="panel-pad">
+      <Basket
+        center={center}
+        radius={area}
+        entries={basket}
+        onRemove={(id) => setBasket((list) => list.filter((b) => b.id !== id))}
+        onClear={() => setBasket([])}
+      />
       <form className="search-form" onSubmit={submit} role="search">
         <label htmlFor="price-q" className="sr-only">
           상품 이름
@@ -87,7 +103,10 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
           </button>
         ))}
       </div>
-      <p className="muted small">반경 {formatRadius(Math.max(radius, 300))} 안의 참가격 조사 매장 기준이에요.</p>
+      <p className="muted small">
+        반경 {formatRadius(area)} 안의 참가격 조사 매장 기준이에요. 상품을 🧺 담으면 어느 매장에서 한꺼번에 사는 게 가장
+        싼지 알려 드려요.
+      </p>
       {error && <p className="notice error">{error}</p>}
       {data && !data.source.ok && (
         <p className="notice error">{data.source.message ?? '참가격 데이터를 불러오지 못했어요.'}</p>
@@ -109,6 +128,14 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
               <span className="muted small">
                 {g.entries.length}곳 · 평균 {formatPrice(g.avg)} · 차이 {formatPrice(g.max - g.min)}
               </span>
+              <button
+                type="button"
+                className={`btn small ${inBasket(g.productId) ? 'on' : ''}`}
+                aria-pressed={inBasket(g.productId)}
+                onClick={() => toggleBasket({ id: g.productId, name: g.productName, unit: g.unit })}
+              >
+                {inBasket(g.productId) ? '🧺 담김' : '🧺 담기'}
+              </button>
             </header>
             <ol className="compare-list">
               {g.entries.map((e, i) => (
@@ -121,6 +148,9 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
                   <span className="tags">
                     {e.isOnePlusOne && <span className="badge type type-one_plus_one">1+1</span>}
                     {e.isDiscount && <span className="badge type type-discount">할인</span>}
+                    {e.prevPrice !== undefined && !e.isDiscount && (
+                      <span className="badge type type-price_drop">▼{formatPrice(e.prevPrice - e.price)}</span>
+                    )}
                     {e.price === g.min && <span className="badge good-badge">최저</span>}
                   </span>
                   <strong className="price">{formatPrice(e.price)}</strong>

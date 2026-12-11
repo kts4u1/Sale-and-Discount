@@ -1598,3 +1598,233 @@ input[type='range']::-moz-range-thumb {
 .recent {
   gap: 4px;
 }
+
+/* ---------------------------- v2: 가격인하·편의점 행사·장바구니 ---------------------------- */
+.badge.type-price_drop {
+  background: #e6fcf5;
+  color: #087f5b;
+}
+.badge.source-cvs {
+  color: #7048e8;
+}
+.watch-badge {
+  background: #fff3bf;
+  color: #8a5a00;
+}
+@media (prefers-color-scheme: dark) {
+  .badge.type-price_drop {
+    background: #0f3029;
+    color: #63e6be;
+  }
+  .badge.source-cvs {
+    color: #b197fc;
+  }
+  .watch-badge {
+    background: #3a2f0f;
+    color: #ffe066;
+  }
+}
+
+/* 상품 사진 */
+.deal-thumb {
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--border);
+  padding: 2px;
+}
+.deal-icon.large {
+  width: 120px;
+  height: 120px;
+  font-size: 3rem;
+  border-radius: 16px;
+}
+.detail-image {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 8px;
+}
+
+/* 관심 키워드 */
+.notice.watch {
+  background: #fff9db;
+  color: #8a5a00;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  .notice.watch {
+    background: #3a2f0f;
+    color: #ffe066;
+  }
+}
+.watch-box {
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.watch-box h3,
+.watch-box p {
+  margin: 0;
+}
+
+/* 편의점 이달의 행사 카드 */
+.catalog-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.catalog-card {
+  flex: 1 0 240px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, #7048e8 30%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, #7048e8 8%, var(--surface)), var(--surface));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.catalog-card:hover {
+  border-color: #7048e8;
+}
+.catalog-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.catalog-cta {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #7048e8;
+}
+@media (prefers-color-scheme: dark) {
+  .catalog-cta {
+    color: #b197fc;
+  }
+}
+
+/* 편의점 행사 목록 */
+.catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.catalog p {
+  margin: 0;
+}
+.catalog-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.catalog-toolbar select {
+  font: inherit;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.catalog-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+.catalog-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+.catalog-img {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 2rem;
+}
+.catalog-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.catalog-img .badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+}
+.catalog-name {
+  font-size: 0.84rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.catalog-price {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.catalog-item .per-item {
+  align-self: flex-start;
+}
+
+/* 장바구니 */
+.basket {
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border: 1px solid color-mix(in srgb, var(--good) 35%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.basket p,
+.basket h3 {
+  margin: 0;
+}
+.basket-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.basket-best {
+  font-size: 0.94rem;
+}
+.basket-detail {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.compare-group header .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}

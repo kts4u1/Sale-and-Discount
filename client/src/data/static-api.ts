@@ -14,7 +14,11 @@ import {
   generateSampleData,
   goodPriceDeals,
   chainTilesToStores,
+  kcaBasket,
   kcaBrandPromotions,
+  currentCvs,
+  cvsSearch,
+  cvsSourceStatus,
   kcaChainTileFile,
   kcaChainTilesForCircle,
   kcaCompare,
@@ -31,7 +35,10 @@ import {
   withDistance,
   KCA_SNAPSHOT_VERSION,
   type AppConfig,
+  type BasketResponse,
   type BrandPromotionFile,
+  type CvsCatalog,
+  type CvsFile,
   type CategoryId,
   type CreateDealInput,
   type Deal,
@@ -118,6 +125,18 @@ function kcaBrands(m: KcaManifest): Promise<KcaBrandFile> {
     () => ({ stores: [] }),
   );
   return brandsP;
+}
+
+/** 편의점 이달의 행사 (수천 개라 검색하거나 목록을 열 때만 받는다) */
+let cvsP: Promise<CvsFile | null> | null = null;
+async function kcaCvs(m: KcaManifest): Promise<CvsFile | null> {
+  if (!m.cvs?.length || !m.versions['cvs.json']) return null;
+  cvsP ??= getJson<CvsFile>(versioned(m, 'cvs.json')).catch((err) => {
+    cvsP = null;
+    throw err;
+  });
+  const file = await cvsP;
+  return file ? { ...file, catalogs: currentCvs(file.catalogs, kstNow().date) } : null;
 }
 
 let productsP: Promise<KcaProductsFile> | null = null;
@@ -280,6 +299,7 @@ export const staticApi = {
       sampleDefault: !m,
       sources: [
         kcaStatus(m),
+        cvsSourceStatus(m?.cvs),
         sourceStatus('community', true, { message: '이 기기에만 저장돼요' }),
         sourceStatus('brand', brand.promotions.length > 0),
         sourceStatus('goodprice', good.stores.length > 0),
@@ -299,11 +319,18 @@ export const staticApi = {
     const radius = query.radius;
     const now = kstNow();
 
-    const [kca, osmR, brand, good] = await Promise.all([
+    const [kca, osmR, brand, good, cvsMatches] = await Promise.all([
       kcaNearby(center, radius).catch((err: Error) => err),
       osmStores(center, radius),
       brandFile(),
       goodFile(),
+      // 편의점 이달의 행사는 검색어가 있을 때 맞는 상품만 섞는다
+      query.q
+        ? kcaManifest()
+            .then((m) => (m ? kcaCvs(m) : null))
+            .then((f) => (f ? cvsSearch(f, query.q!) : []))
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
     if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
 
@@ -334,6 +361,7 @@ export const staticApi = {
         count: sample.deals.length,
         message: includeSample ? '가상의 매장·행사입니다' : '꺼짐',
       }),
+      cvsSourceStatus(kcaOk?.manifest.cvs, cvsMatches.length),
       osmR.status,
     ];
 
@@ -350,9 +378,10 @@ export const staticApi = {
         sample.stores,
       ],
       deals: [...kcaDealList, ...localDeals, ...goodR.deals, ...sample.deals],
-      brand: { ...brand, promotions: [...brand.promotions, ...(kcaOk?.brandPromotions ?? [])] },
+      brand: { ...brand, promotions: [...brand.promotions, ...(kcaOk?.brandPromotions ?? []), ...cvsMatches] },
       reactions,
       sources,
+      cvs: kcaOk?.manifest.cvs,
     });
     brandStatus.count = brandDealCount;
     return response;
@@ -391,6 +420,25 @@ export const staticApi = {
       groups,
       source: kcaStatus(kca?.manifest ?? null, groups.length),
     };
+  },
+
+  async basket(lat: number, lng: number, radius: number, ids: string[]): Promise<BasketResponse> {
+    const center = { lat, lng };
+    const kca = await kcaNearby(center, radius);
+    const r = kca ? kcaBasket(kca.nearby, kca.products, ids) : { items: [], stores: [] };
+    return {
+      center,
+      radius,
+      inspectDay: kca?.manifest.inspectDay,
+      ...r,
+      source: kcaStatus(kca?.manifest ?? null, r.stores.length),
+    };
+  },
+
+  async catalog(brand: string): Promise<CvsCatalog | null> {
+    const m = await kcaManifest();
+    const file = m ? await kcaCvs(m) : null;
+    return file?.catalogs.find((c) => c.brand === brand) ?? null;
   },
 
   async geocode(q: string, near?: LatLng): Promise<{ results: GeocodeResult[] }> {

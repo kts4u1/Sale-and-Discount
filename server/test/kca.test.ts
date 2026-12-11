@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KcaManifest, KcaTileFile } from '@sale-radar/shared';
+import type { CvsFile, KcaManifest, KcaTileFile } from '@sale-radar/shared';
+import type { CvsFetcher } from '../src/cvs-events.ts';
 import { updateKcaSnapshot } from '../src/kca-update.ts';
 import { KcaApiError, KcaSource, normalizeServiceKey } from '../src/sources/kca.ts';
 
@@ -74,6 +75,11 @@ const PRICES: Record<string, Record<string, [string, number, Record<string, stri
     '10': [
       ['1', 2800],
       ['2', 2900],
+    ],
+    // 이마트 역삼점 라면: 4,900 → 4,500 (할인 표시 없이 가격인하), GS25 는 그대로
+    '20': [
+      ['1', 4900],
+      ['2', 4980],
     ],
   },
 };
@@ -237,6 +243,68 @@ describe('참가격 하루 한 번 업데이트', () => {
     } finally {
       delete PRICES['20261009'];
       PRICES['20261016'] = saved;
+    }
+  });
+
+  it('할인 표시가 없어도 지난 조사보다 내린 가격은 가격인하로', async () => {
+    // 10/16 을 최신으로 한 번 받아 두면(전국 자료) 다음 주에 비교할 수 있다
+    await run({ today: '2026-10-17' });
+    const r = await run();
+    expect(r.manifest.prevInspectDay).toBe('2026-10-16');
+    expect(r.manifest.totals.priceDrops).toBe(1);
+    const src = new KcaSource(outDir);
+    const res = await src.deals({ lat: 37.4985, lng: 127.028 }, 500);
+    const drop = res!.deals.find((d) => d.type === 'price_drop')!;
+    expect(drop).toMatchObject({
+      title: '라면 5입 가격인하',
+      salePrice: 4500,
+      originalPrice: 4900,
+      storeId: 'kca:1',
+    });
+    expect(drop.description).toContain('4,900원 → 이번(2026-10-23) 4,500원');
+    // GS25 라면(4,980 그대로)은 행사가 아니다
+    expect(res!.deals.filter((d) => d.productName === '라면 5입')).toHaveLength(1);
+  });
+
+  it('편의점 이달의 행사 목록을 함께 넣고, 검색어가 있을 때 주변 지점에 붙인다', async () => {
+    const fake: CvsFetcher = {
+      brand: 'CU',
+      sourceUrl: 'https://cu.example/event',
+      fetch: async () =>
+        Array.from({ length: 12 }, (_, i) => [
+          i === 0 ? '코카콜라 500ml' : `과자 ${i}`,
+          i % 2 ? '2+1' : '1+1',
+          2000,
+          0,
+          `https://img.example/p/${i}.jpg`,
+        ]),
+    };
+    const r = await run({ cvsFetchers: [fake], overpassEndpoints: ['https://overpass.test/api'] });
+    expect(r.manifest.cvs).toEqual([
+      expect.objectContaining({ brand: 'CU', month: '2026-10', count: 12, byKind: { '1+1': 6, '2+1': 6 } }),
+    ]);
+    const file = JSON.parse(await readFile(path.join(outDir, 'cvs.json'), 'utf8')) as CvsFile;
+    expect(file.catalogs[0].imageBase).toBe('https://img.example/p/');
+    expect(file.catalogs[0].items[0]).toEqual(['코카콜라 500ml', '1+1', 2000, 0, '0.jpg']);
+
+    vi.useFakeTimers({ now: new Date('2026-10-24T03:00:00Z'), toFake: ['Date'] });
+    try {
+      const src = new KcaSource(outDir);
+      const hits = await src.cvsSearch('콜라');
+      expect(hits).toEqual([
+        expect.objectContaining({
+          brand: 'CU',
+          type: 'one_plus_one',
+          title: '코카콜라 500ml 1+1',
+          startDate: '2026-10-01',
+          endDate: '2026-10-31',
+          imageUrl: 'https://img.example/p/0.jpg',
+          source: 'cvs',
+        }),
+      ]);
+      expect((await src.catalog('CU'))?.items).toHaveLength(12);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -1,5 +1,7 @@
 import type {
   AppConfig,
+  BasketResponse,
+  CvsCatalog,
   CreateDealInput,
   Deal,
   GeocodeResult,
@@ -95,6 +97,20 @@ export const serverApi = {
     request<PriceCompareResponse>(`/api/prices?${qs({ lat: lat.toFixed(6), lng: lng.toFixed(6), radius, q })}`, {
       signal,
     }),
+
+  basket: (lat: number, lng: number, radius: number, ids: string[]) =>
+    request<BasketResponse>(
+      `/api/basket?${qs({ lat: lat.toFixed(6), lng: lng.toFixed(6), radius, ids: ids.join(',') })}`,
+    ),
+
+  catalog: async (brand: string): Promise<CvsCatalog | null> => {
+    try {
+      return await request<CvsCatalog>(`/api/catalog?${qs({ brand })}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  },
 
   geocode: (q: string, near?: { lat: number; lng: number }) =>
     request<{ results: GeocodeResult[] }>(`/api/geocode?${qs({ q, lat: near?.lat, lng: near?.lng })}`),

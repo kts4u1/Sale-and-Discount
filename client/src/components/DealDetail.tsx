@@ -9,7 +9,7 @@ import {
 } from '@sale-radar/shared';
 import { api } from '../api.ts';
 import { formatDistance, formatPeriod, formatPrice, formatTimeWindow, statusText, timeAgo } from '../lib/format.ts';
-import { PriceLine } from './DealCard.tsx';
+import { DealThumb, PriceLine } from './DealCard.tsx';
 import { travelText } from './RadiusSelector.tsx';
 import { Sheet } from './Sheet.tsx';
 
@@ -142,6 +142,11 @@ export function DealDetail({
           <span className={`badge status tone-${st.tone}`}>{st.text}</span>
           <span className={`badge source source-${deal.source}`}>{SOURCE_LABELS[deal.source]}</span>
         </div>
+        {deal.imageUrl && (
+          <div className="detail-image">
+            <DealThumb deal={deal} large />
+          </div>
+        )}
         <h2 className="detail-title">{deal.title}</h2>
         {deal.productName && deal.productName !== deal.title && <p className="muted">{deal.productName}</p>}
 

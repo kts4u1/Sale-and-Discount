@@ -2,6 +2,7 @@ import { detectBrand } from './category.ts';
 import { distanceMeters, normalizeText, walkMinutes } from './deal-utils.ts';
 import { tilesForCircle } from './osm.ts';
 import type { BrandPromotion } from './brand.ts';
+import type { CvsSummary } from './cvs.ts';
 import type { CategoryId, Deal, LatLng, PriceCompareGroup, Store, StoreWithDistance } from './types.ts';
 
 /**
@@ -21,8 +22,15 @@ export const KCA_TILE_DEG = 0.02;
 
 export const KCA_FLAG_DISCOUNT = 1;
 export const KCA_FLAG_ONE_PLUS_ONE = 2;
+/** 할인 표시는 없지만 지난 조사보다 가격이 내림 (6번째 값이 지난 조사 가격) */
+export const KCA_FLAG_PRICE_DROP = 4;
 
-/** [상품id, 가격, 표시(1=할인, 2=1+1), 할인 시작일, 할인 종료일, 지난주 정상가] */
+/** 지난 조사보다 이만큼 이상 내렸을 때만 가격인하로 본다 */
+export function isPriceDrop(price: number, prev: number): boolean {
+  return prev > price && prev - price >= Math.max(50, prev * 0.03);
+}
+
+/** [상품id, 가격, 표시(1=할인, 2=1+1, 4=가격인하), 할인 시작일, 할인 종료일, 지난 조사 정상가] */
 export type KcaPriceTuple = [string, number, number, (string | null)?, (string | null)?, (number | null)?];
 
 export interface KcaSnapshotStore {
@@ -95,6 +103,8 @@ export interface KcaManifest {
     prices: number;
     discounts: number;
     onePlusOne: number;
+    /** 할인 표시 없이 지난 조사보다 가격이 내린 상품 */
+    priceDrops?: number;
   };
   /** 격자 → 매장 수 */
   tiles: Record<string, number>;
@@ -102,6 +112,8 @@ export interface KcaManifest {
   chainTiles?: Record<string, number>;
   /** 체인 매장 위치를 받은 시각 */
   chainStoresUpdatedAt?: string;
+  /** 편의점 이달의 행사 (cvs.json) 요약 */
+  cvs?: CvsSummary[];
   /** 파일 → 내용 해시 (주소의 ?v= 에 붙여 바뀐 파일만 새로 받게) */
   versions: Record<string, string>;
 }
@@ -180,7 +192,7 @@ export function computeChainPromotions(
     for (const s of list) {
       for (const t of s.prices) {
         const [goodId, price, flags, dcStart, dcEnd, prevPrice] = t;
-        if (!flags) continue;
+        if (!kcaDealType(flags)) continue;
         const key = `${goodId}|${flags}|${dcStart ?? ''}|${dcEnd ?? ''}`;
         const g = groups.get(key) ?? { count: 0, prices: [], prev: [], tuple: t };
         g.count += 1;
@@ -192,14 +204,15 @@ export function computeChainPromotions(
     for (const g of groups.values()) {
       if (g.count / list.length < minShare) continue;
       const [goodId, , flags, dcStart, dcEnd] = g.tuple;
-      const onePlusOne = (flags & KCA_FLAG_ONE_PLUS_ONE) !== 0;
+      const type = kcaDealType(flags)!;
       const price = mode(g.prices);
       const prev = g.prev.length ? mode(g.prev) : undefined;
       out.push({
         id: `kca-chain-${brand}-${goodId}`,
         brand,
         productName: productName(products, goodId),
-        type: onePlusOne ? 'one_plus_one' : 'discount',
+        title: `${productName(products, goodId)} ${TYPE_WORD[type]}`,
+        type,
         category: list[0].category,
         price,
         originalPrice: prev && prev > price ? prev : undefined,
@@ -207,7 +220,8 @@ export function computeChainPromotions(
         startDate: dcStart ?? inspectDay,
         endDate: dcEnd ?? undefined,
         description:
-          `한국소비자원 참가격 ${inspectDay} 조사에서 ${brand} 조사 매장 ${list.length}곳 중 ${g.count}곳이 같은 행사를 했어요. ` +
+          `한국소비자원 참가격 ${inspectDay} 조사에서 ${brand} 조사 매장 ${list.length}곳 중 ${g.count}곳이 ` +
+          (type === 'price_drop' ? '같은 가격으로 내렸어요. ' : '같은 행사를 했어요. ') +
           `이 지점도 같은 행사일 가능성이 높지만, 매장마다 다를 수 있어요.`,
         sourceUrl: 'https://www.price.go.kr',
         tags: ['참가격', '체인 공통'],
@@ -218,6 +232,16 @@ export function computeChainPromotions(
   }
   return out;
 }
+
+/** 참가격 표시 → 행사 종류 (행사가 아니면 undefined) */
+export function kcaDealType(flags: number): 'one_plus_one' | 'discount' | 'price_drop' | undefined {
+  if (flags & KCA_FLAG_ONE_PLUS_ONE) return 'one_plus_one';
+  if (flags & KCA_FLAG_DISCOUNT) return 'discount';
+  if (flags & KCA_FLAG_PRICE_DROP) return 'price_drop';
+  return undefined;
+}
+
+const TYPE_WORD = { one_plus_one: '1+1', discount: '할인', price_drop: '가격인하' } as const;
 
 /** 가장 자주 나온 값 (같으면 작은 값) */
 function mode(values: number[]): number {
@@ -284,18 +308,21 @@ export function kcaDeals(nearby: KcaNearbyStore[], products: KcaProductsFile, in
   const deals: Deal[] = [];
   for (const { store, raw } of nearby) {
     for (const [goodId, price, flags, dcStart, dcEnd, prevPrice] of raw.prices) {
-      const discount = (flags & KCA_FLAG_DISCOUNT) !== 0;
-      const onePlusOne = (flags & KCA_FLAG_ONE_PLUS_ONE) !== 0;
-      if (!discount && !onePlusOne) continue;
+      const type = kcaDealType(flags);
+      if (!type) continue;
       const name = productName(products, goodId);
       const st = stats.get(goodId);
       deals.push({
         id: `kca:${raw.id}:${goodId}`,
         storeId: store.id,
-        title: onePlusOne ? `${name} 1+1` : `${name} 할인`,
+        title: `${name} ${TYPE_WORD[type]}`,
         productName: name,
-        description: `한국소비자원 참가격 ${inspectDay} 조사 기준 가격입니다. 매장 사정에 따라 달라질 수 있어요.`,
-        type: onePlusOne ? 'one_plus_one' : 'discount',
+        description:
+          type === 'price_drop' && prevPrice
+            ? `한국소비자원 참가격 조사에서 지난번 ${prevPrice.toLocaleString()}원 → 이번(${inspectDay}) ` +
+              `${price.toLocaleString()}원으로 내렸어요. 매장 사정에 따라 달라질 수 있어요.`
+            : `한국소비자원 참가격 ${inspectDay} 조사 기준 가격입니다. 매장 사정에 따라 달라질 수 있어요.`,
+        type,
         category: raw.category,
         salePrice: price,
         originalPrice: prevPrice && prevPrice > price ? prevPrice : undefined,
@@ -338,7 +365,7 @@ export function kcaCompare(
   );
   const groups = new Map<string, PriceCompareGroup['entries']>();
   for (const { store, raw } of nearby) {
-    for (const [goodId, price, flags, dcStart, dcEnd] of raw.prices) {
+    for (const [goodId, price, flags, dcStart, dcEnd, prevPrice] of raw.prices) {
       if (!matched.has(goodId)) continue;
       const list = groups.get(goodId) ?? [];
       list.push({
@@ -346,6 +373,7 @@ export function kcaCompare(
         price,
         isDiscount: (flags & KCA_FLAG_DISCOUNT) !== 0,
         isOnePlusOne: (flags & KCA_FLAG_ONE_PLUS_ONE) !== 0,
+        ...(prevPrice && prevPrice > price ? { prevPrice } : {}),
         discountStart: dcStart ?? undefined,
         discountEnd: dcEnd ?? undefined,
         inspectDay,
@@ -382,14 +410,14 @@ export function kcaBrandPromotions(
   const out: BrandPromotion[] = [...(file.chains ?? [])];
   for (const s of file.stores) {
     for (const [goodId, price, flags, dcStart, dcEnd, prevPrice] of s.prices) {
-      const discount = (flags & KCA_FLAG_DISCOUNT) !== 0;
-      const onePlusOne = (flags & KCA_FLAG_ONE_PLUS_ONE) !== 0;
-      if (!discount && !onePlusOne) continue;
+      const type = kcaDealType(flags);
+      if (!type) continue;
       out.push({
         id: `kca-${s.id}-${goodId}`,
         brand: s.brand,
         productName: productName(products, goodId),
-        type: onePlusOne ? 'one_plus_one' : 'discount',
+        title: `${productName(products, goodId)} ${TYPE_WORD[type]}`,
+        type,
         category: s.category,
         price,
         originalPrice: prevPrice && prevPrice > price ? prevPrice : undefined,

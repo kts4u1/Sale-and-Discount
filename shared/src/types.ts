@@ -27,12 +27,14 @@ export type DealTypeId =
   | 'coupon'
   | 'bundle'
   | 'opening'
-  | 'good_price';
+  | 'good_price'
+  /** 지난 조사보다 가격이 내림 (참가격) */
+  | 'price_drop';
 
 export type SortId = 'recommended' | 'distance' | 'discount' | 'ending' | 'price' | 'newest' | 'popular';
 
 /** 행사 정보의 출처 */
-export type DealSource = 'kca' | 'community' | 'brand' | 'goodprice' | 'sample';
+export type DealSource = 'kca' | 'community' | 'brand' | 'cvs' | 'goodprice' | 'sample';
 
 /** 매장 정보의 출처 */
 export type StoreSource = 'osm' | 'kakao' | 'kca' | 'community' | 'goodprice' | 'sample';
@@ -106,6 +108,8 @@ export interface Deal {
   days?: number[];
   /** 메뉴/상품별 가격 목록 (착한가격업소 등) */
   items?: PriceItem[];
+  /** 상품 사진 주소 */
+  imageUrl?: string;
   tags: string[];
   source: DealSource;
   sourceUrl?: string;
@@ -194,6 +198,53 @@ export interface SearchResponse {
   sources: SourceStatus[];
   stats: SearchStats;
   sampleIncluded: boolean;
+  /** 반경 안에 있는 편의점 체인의 "이달의 행사" 목록 요약 (가까운 지점 기준) */
+  catalogs?: CatalogNearby[];
+}
+
+/** 주변 편의점 체인 지점 + 그 체인의 이달 행사 수 */
+export interface CatalogNearby {
+  brand: string;
+  storeId: string;
+  storeName: string;
+  distance: number;
+  /** 반경 안의 같은 체인 지점 수 */
+  storeCount: number;
+  count: number;
+  byKind: Record<string, number>;
+  startDate: string;
+  endDate: string;
+}
+
+/** 장바구니 최저가: 매장별 합계 */
+export interface BasketStore {
+  store: StoreWithDistance;
+  /** 이 매장에서 파는 담은 상품 가격 */
+  prices: Record<string, number>;
+  /** 할인·1+1 중인 상품 */
+  deals: string[];
+  found: number;
+  total: number;
+}
+
+export interface BasketItem {
+  productId: string;
+  name: string;
+  unit?: string;
+  /** 주변에서 가장 싼 가격과 그 매장 */
+  min?: number;
+  minStoreId?: string;
+  storeCount: number;
+}
+
+export interface BasketResponse {
+  center: LatLng;
+  radius: number;
+  inspectDay?: string;
+  items: BasketItem[];
+  /** 담은 상품을 많이 파는 순, 같으면 합계가 싼 순 */
+  stores: BasketStore[];
+  source: SourceStatus;
 }
 
 export interface PriceEntry {
@@ -201,6 +252,8 @@ export interface PriceEntry {
   price: number;
   isDiscount: boolean;
   isOnePlusOne: boolean;
+  /** 지난 조사 가격 (내렸을 때) */
+  prevPrice?: number;
   discountStart?: string;
   discountEnd?: string;
   inspectDay: string;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   CATEGORIES,
   CATEGORY_MAP,
+  COMPUTED_DEAL_TYPES,
   DEAL_TYPES,
   addDays,
   type CategoryId,
@@ -27,7 +28,7 @@ interface Props {
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-const SUBMIT_TYPES = DEAL_TYPES.filter((t) => t.id !== 'good_price');
+const SUBMIT_TYPES = DEAL_TYPES.filter((t) => !COMPUTED_DEAL_TYPES.includes(t.id));
 
 export function SubmitDealSheet(p: Props) {
   const [storeQ, setStoreQ] = useState('');

@@ -1,5 +1,6 @@
 import {
   assembleSearch,
+  cvsSourceStatus,
   kcaStatus,
   sourceStatus,
   distanceMeters,
@@ -9,6 +10,7 @@ import {
   normalizeText,
   withDistance,
   type KstNow,
+  type BasketResponse,
   type LatLng,
   type PriceCompareResponse,
   type SearchQuery,
@@ -165,8 +167,14 @@ export class SearchService {
     // 참가격·샘플 등의 행사에도 사용자 반응(좋아요/확인/종료신고)을 붙인다
     const reactions = await community.reactions(deals.filter((d) => d.source !== 'community').map((d) => d.id));
     const ownBrand = await brand.file();
-    // 참가격 본사(전국 공통) 가격의 할인·1+1 도 브랜드 행사처럼 주변 같은 브랜드 매장에 붙인다
-    const brandFile = { ...ownBrand, promotions: [...ownBrand.promotions, ...(await kca.brandPromotions())] };
+    // 참가격 본사(전국 공통) 가격의 할인·1+1 도 브랜드 행사처럼 주변 같은 브랜드 매장에 붙인다.
+    // 편의점 이달의 행사(수천 개)는 검색어가 있을 때 맞는 상품만 섞는다
+    const cvsMatches = query.q ? await kca.cvsSearch(query.q).catch(() => []) : [];
+    const brandFile = {
+      ...ownBrand,
+      promotions: [...ownBrand.promotions, ...(await kca.brandPromotions()), ...cvsMatches],
+    };
+    const manifest = kcaR.value?.manifest ?? (await kca.manifest());
 
     const kcaS = kcaR.status.ok ? kcaStatus(kcaR.value?.manifest ?? null, kcaR.status.count) : kcaR.status;
     const brandStatus = sourceStatus('brand', true, {
@@ -185,6 +193,7 @@ export class SearchService {
         count: sample.deals.length,
         message: includeSample ? '가상의 매장·행사입니다' : '꺼짐',
       }),
+      cvsSourceStatus(manifest?.cvs, cvsMatches.length),
       osmR.status,
       kakaoR.status,
       sourceStatus('naver', naver.enabled, {
@@ -209,6 +218,7 @@ export class SearchService {
       brand: brandFile,
       reactions,
       sources,
+      cvs: manifest?.cvs,
     });
     brandStatus.count = brandDealCount;
     return response;
@@ -261,6 +271,19 @@ export class SearchService {
       .sort((a, b) => a.distance - b.distance)
       .slice(0, 300);
     return { stores: list, sources: [osmR.status, kakaoR.status, kcaR.status, communityR.status] };
+  }
+
+  async basket(center: LatLng, radius: number, ids: string[]): Promise<BasketResponse> {
+    const r = await this.sources.kca.basket(center, radius, ids).catch(() => null);
+    const manifest = r?.manifest ?? (await this.sources.kca.manifest());
+    return {
+      center,
+      radius,
+      inspectDay: manifest?.inspectDay,
+      items: r?.items ?? [],
+      stores: r?.stores ?? [],
+      source: kcaStatus(manifest, r?.stores.length ?? 0),
+    };
   }
 
   async compare(center: LatLng, radius: number, q: string): Promise<PriceCompareResponse> {

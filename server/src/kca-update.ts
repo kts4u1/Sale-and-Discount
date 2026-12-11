@@ -6,7 +6,12 @@ import {
   addDays,
   KCA_FLAG_DISCOUNT,
   KCA_FLAG_ONE_PLUS_ONE,
+  KCA_FLAG_PRICE_DROP,
   KCA_SNAPSHOT_VERSION,
+  compactCatalog,
+  cvsSummary,
+  isPriceDrop,
+  type CvsFile,
   kcaTileFile,
   kcaTileKey,
   computeChainPromotions,
@@ -24,6 +29,7 @@ import {
   type LatLng,
 } from '@sale-radar/shared';
 import { loadChainStores } from './chain-stores.ts';
+import { loadCvsCatalogs, type CvsFetcher } from './cvs-events.ts';
 import { readJson, writeJsonAtomic } from './lib/cache.ts';
 import { mapLimit } from './lib/http.ts';
 import {
@@ -49,6 +55,8 @@ import {
  *    할인 상품은 지난주 가격도 받아 정상가로 쓴다.
  * 4) 좌표가 경위도가 아닌 판매점은 주소로 좌표를 찾는다 (결과는 보관해 다음에 다시 쓴다).
  * 5) 약 2km 격자로 나눠 파일을 만들고, 다 만든 뒤에 한 번에 바꿔 끼운다.
+ *    할인 표시가 없어도 지난 조사보다 값이 내린 상품은 "가격인하"로 표시한다.
+ * 6) 편의점 본사의 이달의 행사 목록(1+1, 2+1 …)도 받아 함께 넣는다.
  *
  * 받다가 실패하면 기존 스냅샷을 그대로 둔다.
  */
@@ -79,6 +87,8 @@ export interface UpdateOptions {
   /** 전국 체인 매장 위치를 받을 Overpass 서버 (비우면 받지 않음) */
   overpassEndpoints?: string[];
   userAgent?: string;
+  /** 편의점 이달의 행사 목록을 받을 곳 (비우면 받지 않음) */
+  cvsFetchers?: CvsFetcher[];
 }
 
 export interface UpdateResult {
@@ -243,11 +253,12 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   }
   if (!latest) throw new Error('최근 6주 동안 조사 자료를 찾지 못했습니다');
 
-  // 3) 할인 상품의 지난 조사 가격 (정상가). 조사가 매주가 아닐 수 있어 4주 전까지 찾아본다
+  // 3) 지난 조사 가격 (할인 상품의 정상가, 가격인하 비교). 조사가 매주가 아닐 수 있어 4주 전까지 찾아본다.
+  //    지난 조사일도 그때 전국 자료를 받아 두었으면 그대로 쓰고, 없으면 할인 상품만 받는다.
   const discountedIds = [...new Set(latest.prices.filter((p) => p.discount).map((p) => p.goodId))];
   let prev: RawPrices | undefined;
   let prevDay: string | undefined;
-  for (let week = 1; week <= 4 && discountedIds.length > 0; week++) {
+  for (let week = 1; week <= 4; week++) {
     const day = addDays(latest.inspectDay, -7 * week);
     const saved = existsSync(rawFile(day)) ? await readJson<RawPrices>(rawFile(day)) : undefined;
     if (saved && saved.prices.length > 0) {
@@ -255,7 +266,7 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       prevDay = day;
       break;
     }
-    if (options.offline) continue;
+    if (options.offline || discountedIds.length === 0) continue;
     let found = false;
     for (const goodId of spreadSample(discountedIds, 5)) {
       const rows = await client.pricesByProduct(goodId, day).catch((err) => {
@@ -359,11 +370,17 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   const byStore = new Map<string, KcaPriceTuple[]>();
   let discounts = 0;
   let onePlusOne = 0;
+  let priceDrops = 0;
   for (const p of latest.prices) {
-    const flags = (p.discount ? KCA_FLAG_DISCOUNT : 0) | (p.onePlusOne ? KCA_FLAG_ONE_PLUS_ONE : 0);
+    let flags = (p.discount ? KCA_FLAG_DISCOUNT : 0) | (p.onePlusOne ? KCA_FLAG_ONE_PLUS_ONE : 0);
     if (p.discount) discounts++;
     if (p.onePlusOne) onePlusOne++;
-    const prevP = p.discount ? prevPrice.get(`${p.entpId}:${p.goodId}`) : undefined;
+    const before = prevPrice.get(`${p.entpId}:${p.goodId}`);
+    if (!flags && before !== undefined && isPriceDrop(p.price, before)) {
+      flags = KCA_FLAG_PRICE_DROP;
+      priceDrops++;
+    }
+    const prevP = p.discount || flags === KCA_FLAG_PRICE_DROP ? before : undefined;
     const tuple: KcaPriceTuple = [p.goodId, p.price, flags];
     if (flags || prevP) tuple.push(p.dcStart ?? null, p.dcEnd ?? null);
     if (prevP) tuple.push(prevP);
@@ -461,8 +478,26 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     }
   }
 
+  // 6) 편의점 이달의 행사 (실패해도 나머지 자료는 그대로 만든다)
+  let cvs: CvsFile | undefined;
+  if (options.cvsFetchers?.length || options.offline) {
+    try {
+      const catalogs = await loadCvsCatalogs({
+        rawDir: options.rawDir,
+        fetchers: options.cvsFetchers ?? [],
+        offline: options.offline,
+        today: options.today,
+        log,
+      });
+      if (catalogs.length > 0) cvs = { updatedAt: new Date().toISOString(), catalogs: catalogs.map(compactCatalog) };
+    } catch (err) {
+      log(`::warning::편의점 행사 목록을 만들지 못했습니다: ${(err as Error).message}`);
+    }
+  }
+
   const files = new Map<string, string>();
   files.set('products.json', JSON.stringify(productsFile));
+  if (cvs) files.set('cvs.json', JSON.stringify(cvs));
   files.set('brands.json', JSON.stringify({ stores: brandStores, chains } satisfies KcaBrandFile));
   for (const [key, list] of chainTiles) {
     files.set(kcaChainTileFile(key), JSON.stringify({ tile: key, stores: list } satisfies KcaChainTileFile));
@@ -486,11 +521,13 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       prices: latest.prices.length,
       discounts,
       onePlusOne,
+      priceDrops,
     },
     tiles: Object.fromEntries([...tiles].map(([k, l]) => [k, l.length])),
     ...(chainTiles.size > 0
       ? { chainTiles: Object.fromEntries([...chainTiles].map(([k, l]) => [k, l.length])), chainStoresUpdatedAt }
       : {}),
+    ...(cvs ? { cvs: cvs.catalogs.map(cvsSummary) } : {}),
     versions: Object.fromEntries([...files].map(([f, content]) => [f, hash(content)])),
   };
   files.set('manifest.json', JSON.stringify(manifest, null, 1));
@@ -517,7 +554,8 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
 
   log(
     `완료: 조사일 ${manifest.inspectDay} · 매장 ${located.toLocaleString()}곳 · 본사(브랜드 공통) ${brandStores.length}곳 · 가격 ${manifest.totals.prices.toLocaleString()}건 · ` +
-      `할인 ${discounts.toLocaleString()} · 1+1 ${onePlusOne.toLocaleString()} · API 호출 ${client.calls.total}번`,
+      `할인 ${discounts.toLocaleString()} · 1+1 ${onePlusOne.toLocaleString()} · 가격인하 ${priceDrops.toLocaleString()} · ` +
+      `편의점 행사 ${(cvs?.catalogs ?? []).map((c) => `${c.brand} ${c.items.length}`).join(', ') || '없음'} · API 호출 ${client.calls.total}번`,
   );
   return { manifest, fetchedPrices, apiCalls: client.calls.total, geocoded, unlocated };
 }

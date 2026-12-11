@@ -20,6 +20,7 @@ beforeAll(async () => {
     kcaDataDir: path.join(dir, 'kca'),
     kcaRawDir: path.join(dir, '.kca-raw'),
     enableOsm: false,
+    enableCvs: false,
     sampleMode: 'auto',
     dataGoKrKey: undefined,
     kakaoKey: undefined,

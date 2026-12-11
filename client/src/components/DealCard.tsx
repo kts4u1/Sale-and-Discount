@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { CATEGORY_MAP, DEAL_SOURCE_SHORT, type DealView } from '@sale-radar/shared';
 import { travelText } from './RadiusSelector.tsx';
 import { dealBadge, formatDistance, formatPeriod, formatPrice, formatTimeWindow, statusText } from '../lib/format.ts';
@@ -8,6 +9,35 @@ interface Props {
   onOpen: (d: DealView) => void;
   onToggleSave: (d: DealView) => void;
   highlighted?: boolean;
+  /** 관심 키워드와 맞는 행사 */
+  watched?: boolean;
+}
+
+/** 상품 사진 (없거나 못 불러오면 분류 아이콘) */
+export function DealThumb({ deal, large }: { deal: Pick<DealView, 'imageUrl' | 'category'>; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const cat = CATEGORY_MAP[deal.category] ?? CATEGORY_MAP.etc;
+  if (deal.imageUrl && !failed) {
+    return (
+      <img
+        className={`deal-icon deal-thumb ${large ? 'large' : ''}`}
+        src={deal.imageUrl}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <div
+      className={`deal-icon ${large ? 'large' : ''}`}
+      style={{ background: `${cat.color}1f`, color: cat.color }}
+      aria-hidden="true"
+    >
+      {cat.emoji}
+    </div>
+  );
 }
 
 /** 1+1, 2+1 은 "개당 가격"으로 실제 혜택을 보여준다 */
@@ -42,18 +72,16 @@ export function PriceLine({
   );
 }
 
-export function DealCard({ deal, saved, onOpen, onToggleSave, highlighted }: Props) {
-  const cat = CATEGORY_MAP[deal.category] ?? CATEGORY_MAP.etc;
+export function DealCard({ deal, saved, onOpen, onToggleSave, highlighted, watched }: Props) {
   const st = statusText(deal);
   const timeWindow = formatTimeWindow(deal);
   return (
     <article className={`deal-card ${highlighted ? 'highlighted' : ''} ${deal.isSample ? 'is-sample' : ''}`}>
       <button type="button" className="deal-main" onClick={() => onOpen(deal)} aria-label={`${deal.title} 자세히 보기`}>
-        <div className="deal-icon" style={{ background: `${cat.color}1f`, color: cat.color }} aria-hidden="true">
-          {cat.emoji}
-        </div>
+        <DealThumb deal={deal} />
         <div className="deal-body">
           <div className="badges">
+            {watched && <span className="badge watch-badge">⭐ 관심</span>}
             <span className={`badge type type-${deal.type}`}>{dealBadge(deal)}</span>
             <span className={`badge status tone-${st.tone}`}>{st.text}</span>
             <span className={`badge source source-${deal.source}`}>{DEAL_SOURCE_SHORT[deal.source]}</span>

@@ -6,8 +6,12 @@ import {
   MAX_SELECTABLE_RADIUS,
   RADIUS_OPTIONS,
   STALE_DAYS,
+  CVS_KIND_ORDER,
+  CVS_KINDS,
   computeDealTiming,
   type AppConfig,
+  type CatalogNearby,
+  type CvsKind,
   type CategoryId,
   type DealTypeId,
   type DealView,
@@ -17,6 +21,7 @@ import {
   type VoteAction,
 } from '@sale-radar/shared';
 import { api } from './api.ts';
+import { CatalogSheet } from './components/CatalogSheet.tsx';
 import { DealCard, DealSkeleton } from './components/DealCard.tsx';
 import { DealDetail } from './components/DealDetail.tsx';
 import { CategoryChips, DealTypeChips, FilterOptions } from './components/Filters.tsx';
@@ -26,7 +31,8 @@ import { PriceCompare } from './components/PriceCompare.tsx';
 import { RadiusSelector } from './components/RadiusSelector.tsx';
 import { SourcesSheet } from './components/SourcesSheet.tsx';
 import { SubmitDealSheet } from './components/SubmitDealSheet.tsx';
-import { formatRadius, timeAgo } from './lib/format.ts';
+import { WatchWords, watchMatcher } from './components/WatchWords.tsx';
+import { formatDistance, formatRadius, timeAgo } from './lib/format.ts';
 import { GEO_ERROR_TEXT, getCurrentPosition, useDebounced, useMediaQuery, type GeoError } from './lib/hooks.ts';
 import { usePersistentState } from './lib/storage.ts';
 
@@ -75,6 +81,8 @@ export default function App() {
   const [selected, setSelected] = useState<DealView | null>(null);
   const [showAllStores, setShowAllStores] = usePersistentState('showAllStores', false);
   const [favorites, setFavorites] = usePersistentState<Record<string, DealView>>('favorites', {});
+  const [watchWords, setWatchWords] = usePersistentState<string[]>('watchWords', []);
+  const [catalogOpen, setCatalogOpen] = useState<CatalogNearby | null>(null);
   const [toast, setToast] = useState<string>();
   const isWide = useMediaQuery('(min-width: 960px)');
 
@@ -262,6 +270,18 @@ export default function App() {
         .sort((a, b) => Number(a.status === 'ended') - Number(b.status === 'ended')),
     [favorites],
   );
+  const watchOf = useMemo(() => watchMatcher(watchWords), [watchWords]);
+  /** 관심 키워드 → 맞는 행사 수 */
+  const watchHits = useMemo(() => {
+    const hits = new Map<string, number>();
+    if (watchWords.length === 0) return hits;
+    for (const d of deals) {
+      const w = watchOf(d);
+      if (w) hits.set(w, (hits.get(w) ?? 0) + 1);
+    }
+    return hits;
+  }, [deals, watchOf, watchWords.length]);
+  const catalogs = data?.catalogs ?? [];
   const filtersActive = categories.length + types.length > 0 || activeOnly || minDiscount > 0 || q.trim() !== '';
   const naverEnabled = config?.sources.find((s) => s.id === 'naver')?.enabled ?? false;
   const kcaEnabled = config?.sources.find((s) => s.id === 'kca')?.enabled ?? false;
@@ -469,6 +489,41 @@ export default function App() {
                   </p>
                 )}
 
+                {watchHits.size > 0 && !q && (
+                  <div className="notice watch">
+                    ⭐ 관심 상품 행사{' '}
+                    {[...watchHits].map(([w, n]) => (
+                      <button key={w} type="button" className="chip small" onClick={() => setQ(w)}>
+                        {w} {n}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {catalogs.length > 0 && !q && (
+                  <section className="catalog-strip" aria-label="편의점 이달의 행사">
+                    {catalogs.map((c) => (
+                      <button key={c.brand} type="button" className="catalog-card" onClick={() => setCatalogOpen(c)}>
+                        <span className="catalog-card-head">
+                          🏪 <strong>{c.brand}</strong> 이달의 행사 <strong>{c.count.toLocaleString()}</strong>개
+                        </span>
+                        <span className="muted small">
+                          {c.storeName} · {formatDistance(c.distance)}
+                          {c.storeCount > 1 ? ` 외 ${c.storeCount - 1}곳` : ''}
+                        </span>
+                        <span className="catalog-kinds">
+                          {CVS_KIND_ORDER.filter((k) => c.byKind[k]).map((k: CvsKind) => (
+                            <span key={k} className={`badge type type-${CVS_KINDS[k].type}`}>
+                              {CVS_KINDS[k].label} {c.byKind[k]}
+                            </span>
+                          ))}
+                        </span>
+                        <span className="catalog-cta">사진으로 보기 ›</span>
+                      </button>
+                    ))}
+                  </section>
+                )}
+
                 {!data && loading && Array.from({ length: 5 }, (_, i) => <DealSkeleton key={i} />)}
 
                 {data && deals.length === 0 && !loading && (
@@ -512,6 +567,7 @@ export default function App() {
                       onOpen={setSelected}
                       onToggleSave={toggleSave}
                       highlighted={selected?.id === d.id}
+                      watched={watchWords.length > 0 && Boolean(watchOf(d))}
                     />
                   ))}
                 </div>
@@ -539,6 +595,7 @@ export default function App() {
 
             {tab === 'saved' && (
               <div className="list-pane">
+                <WatchWords words={watchWords} onChange={setWatchWords} />
                 {favoriteList.length === 0 && (
                   <div className="empty">
                     <div className="empty-emoji">♡</div>
@@ -607,6 +664,7 @@ export default function App() {
           setRefreshKey((k) => k + 1);
         }}
       />
+      <CatalogSheet nearby={catalogOpen} onClose={() => setCatalogOpen(null)} />
       <DealDetail
         deal={selected}
         sameStore={sameStore}
