@@ -223,6 +223,8 @@ export interface BasketStore {
   prices: Record<string, number>;
   /** 할인·1+1 중인 상품 */
   deals: string[];
+  /** 이번 조사에 빠져 지난 조사 가격일 때의 조사일 */
+  inspectDay?: string;
   found: number;
   total: number;
 }

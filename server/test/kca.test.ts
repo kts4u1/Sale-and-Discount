@@ -354,6 +354,101 @@ describe('참가격 하루 한 번 업데이트', () => {
     expect(first).toBeGreaterThan(2);
   });
 
+  describe('일부 판매점이 빠진 조사', () => {
+    const full = PRICES['20261023'];
+    const before = PRICES['20261016'];
+    beforeEach(async () => {
+      // 10/16 조사: 판매점 4곳 (이마트 우유는 끝난 할인, 부산 우유는 아직 안 끝난 할인)
+      PRICES['20261016'] = {
+        '10': [
+          ['1', 2800],
+          ['2', 2700, { goodDcYn: 'Y', goodDcStartDay: '20261010', goodDcEndDay: '20261020' }],
+          ['3', 2400, { goodDcYn: 'Y', goodDcStartDay: '20261010', goodDcEndDay: '20991231' }],
+        ],
+        '20': [
+          ['1', 4900],
+          ['2', 4980, { plusoneYn: 'Y' }],
+          ['4', 1900],
+        ],
+      };
+      await run({ today: '2026-10-17' });
+      // 10/23 조사: 이마트 역삼점만 있음
+      PRICES['20261023'] = { '10': [full['10'][0]], '20': [full['20'][0]] };
+    });
+    afterEach(() => {
+      PRICES['20261016'] = before;
+      PRICES['20261023'] = full;
+    });
+    const allStores = async (m: KcaManifest) => {
+      const tiles = await Promise.all(
+        Object.keys(m.tiles).map((k) => readFile(path.join(outDir, 't', `${k}.json`), 'utf8')),
+      );
+      return new Map(tiles.flatMap((t) => (JSON.parse(t) as KcaTileFile).stores).map((s) => [s.id, s]));
+    };
+
+    it('빠진 판매점은 지난 조사 가격을 조사일과 함께 쓰고, 끝난 할인은 뺀다', async () => {
+      const { manifest } = await run();
+      expect(manifest).toMatchObject({ inspectDay: '2026-10-23', totals: { stores: 4, located: 3, carried: 3 } });
+      const stores = await allStores(manifest);
+      expect(stores.get('1')!.inspectDay).toBeUndefined();
+      // 우유 할인(10/20 끝)은 빼고, 끝나는 날을 모르는 1+1 은 가격만
+      expect(stores.get('2')).toMatchObject({ inspectDay: '2026-10-16', prices: [['20', 4980, 0]] });
+      // 아직 안 끝난 할인은 그대로
+      expect(stores.get('3')).toMatchObject({
+        inspectDay: '2026-10-16',
+        prices: [['10', 2400, 1, '2026-10-10', '2099-12-31']],
+      });
+      const brands = JSON.parse(await readFile(path.join(outDir, 'brands.json'), 'utf8'));
+      expect(brands.stores).toMatchObject([{ brand: 'CU', inspectDay: '2026-10-16', prices: [['20', 1900, 0]] }]);
+      // 화면에도 매장마다 조사한 날
+      const res = await new KcaSource(outDir).compare({ lat: 37.4985, lng: 127.028 }, 500, '라면');
+      expect(res!.groups[0].entries.map((e) => [e.store.id, e.inspectDay])).toEqual([
+        ['kca:1', '2026-10-23'],
+        ['kca:2', '2026-10-16'],
+      ]);
+      const deal = (await new KcaSource(outDir).deals({ lat: 35.17, lng: 129.07 }, 500))!.deals[0];
+      expect(deal.description).toContain('참가격 2026-10-16 조사');
+    });
+
+    it('아직 안 올라왔으면 몇 번만 확인하고, 올라오면 전체를 다시 받는다', async () => {
+      await run();
+      calls.length = 0;
+      const same = await run();
+      expect(same.fetchedPrices).toBe(false);
+      expect(calls.filter((c) => c === 'getProductPriceInfoSvc')).toHaveLength(2); // 빠진 판매점이 팔던 상품만
+      // 나머지 판매점이 올라옴. 이마트 우유는 이번에는 안 나와도 전에 받은 값을 지킨다
+      PRICES['20261023'] = { ...full, '10': full['10'].slice(1) };
+      const r = await run();
+      expect(r.fetchedPrices).toBe(true);
+      expect(r.manifest.totals).toMatchObject({ stores: 4, located: 3, prices: 6 });
+      expect(r.manifest.totals.carried).toBeUndefined();
+      const stores = await allStores(r.manifest);
+      expect(stores.get('1')!.prices[0].slice(0, 3)).toEqual(['10', 2200, 1]);
+      expect(stores.get('2')!.inspectDay).toBeUndefined();
+      // 다 올라온 뒤에는 더 확인하지 않는다
+      calls.length = 0;
+      await run();
+      expect(calls).toEqual(['getStoreInfoSvc.do', 'getProductInfoSvc.do']);
+    });
+
+    it('바로 전 조사에도 빠졌으면 그 전 조사 가격을 쓴다', async () => {
+      await run();
+      PRICES['20261030'] = PRICES['20261023'];
+      try {
+        const r = await run({ today: '2026-10-31' });
+        expect(r.manifest).toMatchObject({ inspectDay: '2026-10-30', totals: { carried: 3 } });
+        expect((await allStores(r.manifest)).get('2')!.inspectDay).toBe('2026-10-16');
+        // 60일이 지난 조사는 더 쓰지 않는다
+        PRICES['20261225'] = PRICES['20261023'];
+        const later = await run({ today: '2026-12-26' });
+        expect(later.manifest.totals.carried).toBeUndefined();
+      } finally {
+        delete PRICES['20261030'];
+        delete PRICES['20261225'];
+      }
+    });
+  });
+
   it('새 조사일 자료가 아직 없으면 지난 조사일로 만든다', async () => {
     const r = await run({ today: '2026-10-31' }); // 10/30 자료 없음 → 10/23
     expect(r.manifest.inspectDay).toBe('2026-10-23');

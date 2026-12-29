@@ -46,6 +46,8 @@ export interface KcaSnapshotStore {
   address?: string;
   roadAddress?: string;
   phone?: string;
+  /** 이번 조사에 빠져 지난 조사 가격을 쓰는 매장의 조사일 (없으면 manifest.inspectDay) */
+  inspectDay?: string;
   prices: KcaPriceTuple[];
 }
 
@@ -62,6 +64,8 @@ export interface KcaBrandStore {
   brand: string;
   category: CategoryId;
   typeLabel?: string;
+  /** 이번 조사에 빠져 지난 조사 가격을 쓸 때의 조사일 */
+  inspectDay?: string;
   prices: KcaPriceTuple[];
 }
 
@@ -105,6 +109,8 @@ export interface KcaManifest {
     onePlusOne: number;
     /** 할인 표시 없이 지난 조사보다 가격이 내린 상품 */
     priceDrops?: number;
+    /** 이번 조사에 아직 없어서 지난 조사 가격을 쓰는 판매점 */
+    carried?: number;
   };
   /** 격자 → 매장 수 */
   tiles: Record<string, number>;
@@ -304,9 +310,10 @@ export function kcaDeals(nearby: KcaNearbyStore[], products: KcaProductsFile, in
     }
   }
 
-  const createdAt = `${inspectDay}T00:00:00+09:00`;
   const deals: Deal[] = [];
   for (const { store, raw } of nearby) {
+    const day = raw.inspectDay ?? inspectDay;
+    const createdAt = `${day}T00:00:00+09:00`;
     for (const [goodId, price, flags, dcStart, dcEnd, prevPrice] of raw.prices) {
       const type = kcaDealType(flags);
       if (!type) continue;
@@ -319,16 +326,16 @@ export function kcaDeals(nearby: KcaNearbyStore[], products: KcaProductsFile, in
         productName: name,
         description:
           type === 'price_drop' && prevPrice
-            ? `한국소비자원 참가격 조사에서 지난번 ${prevPrice.toLocaleString()}원 → 이번(${inspectDay}) ` +
+            ? `한국소비자원 참가격 조사에서 지난번 ${prevPrice.toLocaleString()}원 → 이번(${day}) ` +
               `${price.toLocaleString()}원으로 내렸어요. 매장 사정에 따라 달라질 수 있어요.`
-            : `한국소비자원 참가격 ${inspectDay} 조사 기준 가격입니다. 매장 사정에 따라 달라질 수 있어요.`,
+            : `한국소비자원 참가격 ${day} 조사 기준 가격입니다. 매장 사정에 따라 달라질 수 있어요.`,
         type,
         category: raw.category,
         salePrice: price,
         originalPrice: prevPrice && prevPrice > price ? prevPrice : undefined,
         unit: productUnit(products, goodId),
         // 할인 기간이 없으면(1+1 등) 조사일부터 확인된 행사로 본다
-        startDate: dcStart ?? inspectDay,
+        startDate: dcStart ?? day,
         endDate: dcEnd ?? undefined,
         tags: ['참가격', raw.typeLabel].filter((v): v is string => Boolean(v)),
         source: 'kca',
@@ -376,7 +383,7 @@ export function kcaCompare(
         ...(prevPrice && prevPrice > price ? { prevPrice } : {}),
         discountStart: dcStart ?? undefined,
         discountEnd: dcEnd ?? undefined,
-        inspectDay,
+        inspectDay: raw.inspectDay ?? inspectDay,
       });
       groups.set(goodId, list);
     }
@@ -409,6 +416,7 @@ export function kcaBrandPromotions(
 ): BrandPromotion[] {
   const out: BrandPromotion[] = [...(file.chains ?? [])];
   for (const s of file.stores) {
+    const day = s.inspectDay ?? inspectDay;
     for (const [goodId, price, flags, dcStart, dcEnd, prevPrice] of s.prices) {
       const type = kcaDealType(flags);
       if (!type) continue;
@@ -422,13 +430,13 @@ export function kcaBrandPromotions(
         price,
         originalPrice: prevPrice && prevPrice > price ? prevPrice : undefined,
         unit: productUnit(products, goodId),
-        startDate: dcStart ?? inspectDay,
+        startDate: dcStart ?? day,
         endDate: dcEnd ?? undefined,
-        description: `한국소비자원 참가격 ${inspectDay} 조사(${s.name}, 전국 공통 가격) 기준입니다. 매장마다 다를 수 있어요.`,
+        description: `한국소비자원 참가격 ${day} 조사(${s.name}, 전국 공통 가격) 기준입니다. 매장마다 다를 수 있어요.`,
         sourceUrl: 'https://www.price.go.kr',
         tags: ['참가격'],
         source: 'kca',
-        updatedAt: `${inspectDay}T00:00:00+09:00`,
+        updatedAt: `${day}T00:00:00+09:00`,
       });
     }
   }

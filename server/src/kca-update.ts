@@ -11,6 +11,7 @@ import {
   compactCatalog,
   cvsSummary,
   isPriceDrop,
+  kstNow,
   type CvsFile,
   kcaTileFile,
   kcaTileKey,
@@ -51,6 +52,9 @@ import {
  * 1) 판매점 목록, 상품 목록을 받는다.
  * 2) 자료가 올라온 가장 최근 조사일(금요일)을 찾는다.
  *    이미 받아 둔 조사일이면 다시 받지 않는다 → 매일 돌려도 API 호출은 몇 번뿐이다.
+ *    단, 어떤 조사에는 일부 체인이 통째로 없다 (2026-12-18: 롯데슈퍼·GS더프레시·GS25·이마트24).
+ *    없는 판매점은 지난 조사 가격을 조사일과 함께 이어서 쓰고, 나중에 올라왔는지 매일 몇 번만 확인해서
+ *    올라왔으면 전체를 다시 받는다.
  * 3) 새 조사일이면 상품마다 전국 가격을 받는다 (상품 수만큼 호출).
  *    할인 상품은 지난주 가격도 받아 정상가로 쓴다.
  * 4) 좌표가 경위도가 아닌 판매점은 주소로 좌표를 찾는다 (결과는 보관해 다음에 다시 쓴다).
@@ -178,6 +182,59 @@ async function fetchDay(
   return { inspectDay: day, fetchedAt: new Date().toISOString(), products: goodIds.length, failed, prices };
 }
 
+/** 지난 조사에 있던 판매점이 이만큼 넘게 빠졌으면 일부가 없는 조사로 본다 */
+const PARTIAL_SHARE = 0.1;
+/** 지난 조사 가격을 이어서 쓰는 기간 (원자료 보관 기간과 같다) */
+const CARRY_DAYS = 60;
+
+const storeIds = (raw: RawPrices) => new Set(raw.prices.map((p) => p.entpId));
+
+/**
+ * 받아 둔 조사에 없던 판매점 가격이 그 뒤에 올라왔는지 확인한다.
+ * 빠진 판매점이 지난 조사 때 가장 많이 팔던 상품 5개만 물어본다.
+ */
+async function hasLateStores(client: KcaClient, saved: RawPrices, before: RawPrices, log: (m: string) => void) {
+  const have = storeIds(saved);
+  const known = storeIds(before);
+  const missing = new Set([...known].filter((id) => !have.has(id)));
+  if (missing.size <= known.size * PARTIAL_SHARE) return false;
+  const count = new Map<string, number>();
+  for (const p of before.prices) if (missing.has(p.entpId)) count.set(p.goodId, (count.get(p.goodId) ?? 0) + 1);
+  const probe = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
+  for (const [goodId] of probe) {
+    const rows = await client.pricesByProduct(goodId, saved.inspectDay).catch((err) => {
+      if (err instanceof KcaApiError && err.fatal) throw err;
+      return [];
+    });
+    if (rows.some((r) => r.entpId && missing.has(r.entpId))) {
+      log(`조사일 ${saved.inspectDay}: 빠졌던 판매점 ${missing.size}곳 중 일부가 올라와서 다시 받습니다`);
+      return true;
+    }
+  }
+  log(`조사일 ${saved.inspectDay}: 지난 조사에 있던 판매점 ${missing.size}곳이 아직 올라오지 않았습니다`);
+  return false;
+}
+
+/** 다시 받은 자료에 전에 받은 자료를 합친다 (같은 판매점·상품은 새로 받은 값) */
+function mergeRaw(fresh: RawPrices, saved: RawPrices): RawPrices {
+  const key = (p: KcaPrice) => `${p.entpId}:${p.goodId}`;
+  const seen = new Set(fresh.prices.map(key));
+  return { ...fresh, prices: [...fresh.prices, ...saved.prices.filter((p) => !seen.has(key(p)))] };
+}
+
+/**
+ * 지난 조사 가격 → 지금도 보여 줄 수 있는 [상품, 가격, 표시, 할인 시작, 할인 끝]
+ *  - 아직 안 끝난 할인·1+1 은 그대로
+ *  - 끝났거나 끝나는 날을 모르는 할인 가격은 지금 가격이 아니므로 뺀다
+ *  - 끝나는 날을 모르는 1+1 은 가격만 남긴다
+ */
+function carriedTuple(p: KcaPrice, today: string): KcaPriceTuple | undefined {
+  const active = Boolean(p.dcEnd && p.dcEnd >= today);
+  if (p.discount && !active) return undefined;
+  const flags = active ? (p.discount ? KCA_FLAG_DISCOUNT : 0) | (p.onePlusOne ? KCA_FLAG_ONE_PLUS_ONE : 0) : 0;
+  return flags ? [p.goodId, p.price, flags, p.dcStart ?? null, p.dcEnd ?? null] : [p.goodId, p.price, 0];
+}
+
 export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateResult> {
   const log = options.log ?? ((m: string) => console.log(m));
   const concurrency = options.concurrency ?? 3;
@@ -207,6 +264,15 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
 
   // 2) 가장 최근 조사일
   const rawFile = (day: string) => path.join(options.rawDir, `prices-${day}.json`);
+  /** 이 조사일보다 전에 전국 자료를 받아 둔 조사들 (최근 것부터). 할인 상품만 받아 둔 조사는 뺀다 */
+  const savedBefore = async (day: string): Promise<RawPrices[]> => {
+    const out: RawPrices[] = [];
+    for (let d = addDays(day, -7); d >= addDays(day, -CARRY_DAYS); d = addDays(d, -7)) {
+      const raw = existsSync(rawFile(d)) ? await readJson<RawPrices>(rawFile(d)) : undefined;
+      if (raw && raw.prices.length > 0 && raw.products >= goodIds.length * 0.8) out.push(raw);
+    }
+    return out;
+  };
   let latest: RawPrices | undefined;
   let fetchedPrices = false;
   if (options.offline) {
@@ -216,16 +282,21 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     if (latest) log(`보관해 둔 ${latest.inspectDay} 원자료로 만듭니다 (API 호출 없음)`);
   }
   for (const day of options.offline ? [] : recentFridays(6, options.today)) {
-    if (!options.force && existsSync(rawFile(day))) {
-      latest = await readJson<RawPrices>(rawFile(day));
-      if (latest && latest.prices.length > 0) {
+    const file = existsSync(rawFile(day)) ? await readJson<RawPrices>(rawFile(day)) : undefined;
+    const saved = file && file.prices.length > 0 ? file : undefined;
+    let found = false;
+    if (saved && !options.force) {
+      // 바로 전 조사에도 일부가 없었을 수 있어서, 판매점이 가장 많은 조사와 비교한다
+      const [before] = (await savedBefore(day)).sort((a, b) => storeIds(b).size - storeIds(a).size);
+      if (!before || !(await hasLateStores(client, saved, before, log))) {
+        latest = saved;
         log(`조사일 ${day} 자료는 이미 받아 두었습니다 (다시 받지 않음)`);
         break;
       }
+      found = true;
     }
     // 목록에서 고르게 고른 상품 몇 개로 이 날 자료가 올라왔는지 확인
-    let found = false;
-    for (const goodId of spreadSample(goodIds, 10)) {
+    for (const goodId of found ? [] : spreadSample(goodIds, 10)) {
       const rows = await client.pricesByProduct(goodId, day).catch((err) => {
         if (err instanceof KcaApiError && err.fatal) throw err;
         return [];
@@ -247,6 +318,7 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
         `상품 ${goodIds.length}개 중 ${latest.failed.length}개를 받지 못했습니다. 기존 자료를 그대로 둡니다.`,
       );
     }
+    if (saved) latest = mergeRaw(latest, saved);
     await writeJsonAtomic(rawFile(day), latest);
     fetchedPrices = true;
     break;
@@ -295,11 +367,29 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   for (const p of prev?.prices ?? [])
     if (!p.discount && !p.onePlusOne) prevPrice.set(`${p.entpId}:${p.goodId}`, p.price);
 
+  // 이번 조사에 아직 없는 판매점은 지난 조사 가격을 이어서 쓴다 (판매점마다 가장 최근 조사)
+  const today = options.today ?? kstNow().date;
+  const current = storeIds(latest);
+  const carried = new Map<string, { day: string; prices: KcaPriceTuple[] }>();
+  for (const raw of await savedBefore(latest.inspectDay)) {
+    const found = new Map<string, KcaPriceTuple[]>();
+    for (const p of raw.prices) {
+      if (current.has(p.entpId) || carried.has(p.entpId)) continue;
+      const tuple = carriedTuple(p, today);
+      if (!tuple) continue;
+      const list = found.get(p.entpId) ?? [];
+      list.push(tuple);
+      found.set(p.entpId, list);
+    }
+    for (const [id, prices] of found) carried.set(id, { day: raw.inspectDay, prices });
+  }
+  if (carried.size > 0) log(`이번 조사에 아직 없는 판매점 ${carried.size}곳은 지난 조사 가격을 씁니다`);
+
   // 4) 좌표 보정
   const geoFile = path.join(options.rawDir, 'geocode.json');
   const geo = (await readJson<GeocodeCache>(geoFile)) ?? {};
   const addressOf = (s: KcaStore) => s.roadAddress ?? s.address ?? '';
-  const pricedStores = new Set(latest.prices.map((p) => p.entpId));
+  const pricedStores = new Set([...current, ...carried.keys()]);
   // 본사(전국 공통 가격)는 지도에 올리지 않고 주변 같은 브랜드 매장에 붙인다
   const hq = stores.filter((s) => pricedStores.has(s.entpId) && isHeadquarters(s.name));
   const hqIds = new Set(hq.map((s) => s.entpId));
@@ -388,6 +478,13 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     list.push(tuple);
     byStore.set(p.entpId, list);
   }
+  let carriedPrices = 0;
+  for (const [id, c] of carried) {
+    byStore.set(id, c.prices);
+    carriedPrices += c.prices.length;
+  }
+  /** 지난 조사 가격을 쓰는 판매점이면 조사일을 붙인다 */
+  const olderDay = (id: string) => (carried.has(id) ? { inspectDay: carried.get(id)!.day } : {});
 
   const tiles = new Map<string, KcaSnapshotStore[]>();
   const brandStores: KcaBrandStore[] = [];
@@ -400,6 +497,7 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       brand: s.brand ?? s.name.replace(/\(\s*본사\s*\)|본사$/g, '').trim(),
       category: s.category,
       ...(s.typeLabel ? { typeLabel: s.typeLabel } : {}),
+      ...olderDay(s.entpId),
       prices: prices.sort((a, b) => a[0].localeCompare(b[0])),
     });
   }
@@ -417,6 +515,7 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       ...(s.address ? { address: s.address } : {}),
       ...(s.roadAddress ? { roadAddress: s.roadAddress } : {}),
       ...(s.phone ? { phone: s.phone } : {}),
+      ...olderDay(s.entpId),
       prices: prices.sort((a, b) => a[0].localeCompare(b[0])),
     };
     const key = kcaTileKey(snap.lat, snap.lng);
@@ -430,10 +529,18 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   );
 
   // 체인 공통 행사: 같은 체인 조사 매장 대부분이 같은 할인을 하면 다른 지점에도 붙인다
-  const chainCandidates = stores
-    .filter((s) => byStore.has(s.entpId) && !hqIds.has(s.entpId))
-    .map((s) => ({ name: s.name, brand: s.brand, category: s.category, prices: byStore.get(s.entpId)! }));
-  const chains = computeChainPromotions(chainCandidates, productsFile, latest.inspectDay);
+  const chainCandidates = (day?: string) =>
+    stores
+      .filter((s) => byStore.has(s.entpId) && !hqIds.has(s.entpId) && carried.get(s.entpId)?.day === day)
+      .map((s) => ({ name: s.name, brand: s.brand, category: s.category, prices: byStore.get(s.entpId)! }));
+  const chains = computeChainPromotions(chainCandidates(), productsFile, latest.inspectDay);
+  // 이번 조사에 통째로 빠진 체인은 지난 조사에서 찾은, 아직 안 끝난 행사
+  const surveyedChains = new Set(stores.filter((s) => current.has(s.entpId)).map((s) => s.brand));
+  for (const day of [...new Set([...carried.values()].map((c) => c.day))].sort().reverse()) {
+    const candidates = chainCandidates(day).filter((s) => !surveyedChains.has(s.brand));
+    chains.push(...computeChainPromotions(candidates, productsFile, day));
+    for (const s of candidates) surveyedChains.add(s.brand);
+  }
   if (chains.length > 0) {
     const brands = [...new Set(chains.map((c) => c.brand))];
     log(`체인 공통 행사 ${chains.length}건 (${brands.join(', ')})`);
@@ -518,10 +625,11 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       located,
       brands: brandStores.length,
       products: products.length,
-      prices: latest.prices.length,
+      prices: latest.prices.length + carriedPrices,
       discounts,
       onePlusOne,
       priceDrops,
+      ...(carried.size > 0 ? { carried: carried.size } : {}),
     },
     tiles: Object.fromEntries([...tiles].map(([k, l]) => [k, l.length])),
     ...(chainTiles.size > 0
@@ -545,8 +653,8 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   await rename(tmp, options.outDir);
   await rm(old, { recursive: true, force: true });
 
-  // 오래된 원자료 정리 (최근 3주만 보관)
-  const oldest = addDays(latest.inspectDay, -35);
+  // 오래된 원자료 정리 (CARRY_DAYS 일만 보관)
+  const oldest = addDays(latest.inspectDay, -CARRY_DAYS);
   for (const f of await readdir(options.rawDir)) {
     const day = f.match(/^prices-(\d{4}-\d{2}-\d{2})\.json$/)?.[1];
     if (day && day < oldest) await rm(path.join(options.rawDir, f), { force: true });

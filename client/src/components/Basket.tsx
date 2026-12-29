@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { BasketResponse, LatLng } from '@sale-radar/shared';
 import { api } from '../api.ts';
-import { formatDistance, formatPrice, formatRadius } from '../lib/format.ts';
+import { formatDistance, formatPrice, formatRadius, shortDay } from '../lib/format.ts';
 
 export interface BasketEntry {
   id: string;
@@ -101,7 +101,11 @@ export function Basket({ center, radius, entries, onRemove, onClear }: Props) {
                 <span className="rank">{i + 1}</span>
                 <span className="name">
                   {s.store.name}
-                  <span className="muted small"> {formatDistance(s.store.distance)}</span>
+                  <span className="muted small">
+                    {' '}
+                    {formatDistance(s.store.distance)}
+                    {s.inspectDay && ` · ${shortDay(s.inspectDay)} 조사`}
+                  </span>
                   <span className="muted tiny basket-detail">
                     {Object.entries(s.prices)
                       .map(([id, p]) => `${name(id)} ${formatPrice(p)}${s.deals.includes(id) ? '(행사)' : ''}`)

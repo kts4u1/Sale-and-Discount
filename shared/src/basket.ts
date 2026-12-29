@@ -33,7 +33,8 @@ export function kcaBasket(
       }
     }
     const found = Object.keys(prices).length;
-    if (found > 0) stores.push({ store, prices, deals, found, total });
+    if (found > 0)
+      stores.push({ store, prices, deals, ...(raw.inspectDay ? { inspectDay: raw.inspectDay } : {}), found, total });
   }
   stores.sort((a, b) => b.found - a.found || a.total - b.total || a.store.distance - b.store.distance);
   return { items: ids.map((id) => items.get(id)!), stores: stores.slice(0, 30) };

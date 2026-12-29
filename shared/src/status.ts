@@ -31,6 +31,7 @@ export function kcaStatus(manifest: KcaManifest | null, count = 0, now = Date.no
     baseDate: manifest.inspectDay,
     message:
       `${manifest.inspectDay} 조사 기준 · 하루 한 번 자동 갱신` +
+      (manifest.totals?.carried ? ` · 이번 조사에 아직 없는 ${manifest.totals.carried}곳은 지난 조사 가격` : '') +
       (ageDays >= STALE_DAYS ? ` · ⚠️ ${ageDays}일 동안 갱신되지 않았어요` : ''),
   });
 }

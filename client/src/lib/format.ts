@@ -7,6 +7,12 @@ export function formatDistance(m: number): string {
   return `${(m / 1000).toFixed(1)}km`;
 }
 
+/** '2026-12-04' → '12/4' */
+export function shortDay(iso: string): string {
+  const [, m, d] = iso.split('-').map(Number);
+  return `${m}/${d}`;
+}
+
 export function formatRadius(m: number): string {
   return m >= 1000 ? `${m / 1000}km` : `${m}m`;
 }

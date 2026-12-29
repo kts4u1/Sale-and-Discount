@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { LatLng, PriceCompareResponse } from '@sale-radar/shared';
 import { api } from '../api.ts';
-import { formatDistance, formatPrice, formatRadius } from '../lib/format.ts';
+import { formatDistance, formatPrice, formatRadius, shortDay } from '../lib/format.ts';
 import { usePersistentState } from '../lib/storage.ts';
 import { Basket, type BasketEntry } from './Basket.tsx';
 
@@ -143,7 +143,12 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
                   <span className="rank">{i + 1}</span>
                   <span className="name">
                     {e.store.name}
-                    <span className="muted small"> {formatDistance(e.store.distance)}</span>
+                    <span className="muted small">
+                      {' '}
+                      {formatDistance(e.store.distance)}
+                      {/* 이번 조사에 빠진 매장은 언제 조사한 가격인지 */}
+                      {e.inspectDay !== data.inspectDay && ` · ${shortDay(e.inspectDay)} 조사`}
+                    </span>
                   </span>
                   <span className="tags">
                     {e.isOnePlusOne && <span className="badge type type-one_plus_one">1+1</span>}
