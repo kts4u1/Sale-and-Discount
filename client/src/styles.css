@@ -1525,6 +1525,9 @@ input[type='range']::-moz-range-thumb {
 .compare-group h3 {
   font-size: 1rem;
 }
+.survey-day {
+  white-space: nowrap;
+}
 .compare-list {
   list-style: none;
   margin: 0;

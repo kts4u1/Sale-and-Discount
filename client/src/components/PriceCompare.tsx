@@ -147,7 +147,9 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
                       {' '}
                       {formatDistance(e.store.distance)}
                       {/* 이번 조사에 빠진 매장은 언제 조사한 가격인지 */}
-                      {e.inspectDay !== data.inspectDay && ` · ${shortDay(e.inspectDay)} 조사`}
+                      {e.inspectDay !== data.inspectDay && (
+                        <span className="survey-day"> · {shortDay(e.inspectDay)} 조사</span>
+                      )}
                     </span>
                   </span>
                   <span className="tags">

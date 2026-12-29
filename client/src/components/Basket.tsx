@@ -104,7 +104,7 @@ export function Basket({ center, radius, entries, onRemove, onClear }: Props) {
                   <span className="muted small">
                     {' '}
                     {formatDistance(s.store.distance)}
-                    {s.inspectDay && ` · ${shortDay(s.inspectDay)} 조사`}
+                    {s.inspectDay && <span className="survey-day"> · {shortDay(s.inspectDay)} 조사</span>}
                   </span>
                   <span className="muted tiny basket-detail">
                     {Object.entries(s.prices)
