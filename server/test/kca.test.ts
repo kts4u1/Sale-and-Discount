@@ -431,6 +431,44 @@ describe('참가격 하루 한 번 업데이트', () => {
       expect(calls).toEqual(['getStoreInfoSvc.do', 'getProductInfoSvc.do']);
     });
 
+    it('거의 다 빠진 체인은 아직 안 끝난 지난 조사 행사를 다른 지점에도 붙인다', async () => {
+      const ids = ['51', '52', '53', '54'];
+      const add = (n: number) =>
+        ids
+          .slice(0, n)
+          .map((id): [string, number, Record<string, string>] => [
+            id,
+            1580,
+            { goodDcYn: 'Y', goodDcStartDay: '20261014', goodDcEndDay: '20991231' },
+          ]);
+      for (const [i, id] of ids.entries())
+        stores.push({
+          entpId: id,
+          entpName: `GS더프레시 ${i + 1}호점`,
+          entpTypeCode: 'SM',
+          xMapCoord: String(127.1 + i / 100),
+          yMapCoord: '37.55',
+        });
+      const chains = async () =>
+        (JSON.parse(await readFile(path.join(outDir, 'brands.json'), 'utf8')).chains as { brand: string }[]).filter(
+          (c) => c.brand === 'GS더프레시',
+        );
+      try {
+        PRICES['20261016']['10'].push(...add(4));
+        await run({ today: '2026-10-17', force: true });
+        // 이번 조사에는 GS더프레시가 한 곳뿐 → 지난 조사에서 찾은 행사
+        PRICES['20261023']['20'].push(['51', 4700]);
+        await run();
+        expect(await chains()).toMatchObject([{ price: 1580, updatedAt: '2026-10-16T00:00:00+09:00' }]);
+        // 세 곳 이상 조사됐는데 행사가 없으면 끝난 것
+        PRICES['20261023']['20'].push(['52', 4700], ['53', 4700]);
+        await run({ force: true });
+        expect(await chains()).toEqual([]);
+      } finally {
+        stores.splice(-ids.length);
+      }
+    });
+
     it('바로 전 조사에도 빠졌으면 그 전 조사 가격을 쓴다', async () => {
       await run();
       PRICES['20261030'] = PRICES['20261023'];

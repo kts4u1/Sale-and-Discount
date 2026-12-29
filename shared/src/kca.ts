@@ -170,6 +170,9 @@ export function chainTilesToStores(tiles: KcaChainTileFile[], center: LatLng, ra
   return out;
 }
 
+/** 조사 매장이 이만큼은 있어야 체인 공통 행사인지 볼 수 있다 */
+export const CHAIN_MIN_STORES = 3;
+
 /**
  * 체인 공통 행사 찾기: 같은 체인(이마트, GS더프레시, 롯데슈퍼 …)의 조사 매장 대부분(기본 60% 이상)이
  * 같은 상품을 같은 기간 할인·1+1 하고 있으면, 조사하지 않은 같은 체인 지점도 같은 행사일 가능성이 높다.
@@ -180,7 +183,7 @@ export function computeChainPromotions(
   inspectDay: string,
   options: { minStores?: number; minShare?: number } = {},
 ): BrandPromotion[] {
-  const minStores = options.minStores ?? 3;
+  const minStores = options.minStores ?? CHAIN_MIN_STORES;
   const minShare = options.minShare ?? 0.6;
   const byBrand = new Map<string, typeof stores>();
   for (const s of stores) {

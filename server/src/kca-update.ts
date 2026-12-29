@@ -4,6 +4,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   addDays,
+  CHAIN_MIN_STORES,
   KCA_FLAG_DISCOUNT,
   KCA_FLAG_ONE_PLUS_ONE,
   KCA_FLAG_PRICE_DROP,
@@ -534,8 +535,15 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       .filter((s) => byStore.has(s.entpId) && !hqIds.has(s.entpId) && carried.get(s.entpId)?.day === day)
       .map((s) => ({ name: s.name, brand: s.brand, category: s.category, prices: byStore.get(s.entpId)! }));
   const chains = computeChainPromotions(chainCandidates(), productsFile, latest.inspectDay);
-  // 이번 조사에 통째로 빠진 체인은 지난 조사에서 찾은, 아직 안 끝난 행사
-  const surveyedChains = new Set(stores.filter((s) => current.has(s.entpId)).map((s) => s.brand));
+  // 이번 조사에 (거의) 빠진 체인은 지난 조사에서 찾은, 아직 안 끝난 행사.
+  // 한두 곳만 조사된 체인은 이번 조사로 알 수 없으니 빠진 것으로 본다 (2026-12-18: GS더프레시 1곳)
+  const surveyedChains = new Set<string | undefined>();
+  const chainCount = new Map<string | undefined, number>();
+  for (const { brand } of chainCandidates()) {
+    const n = (chainCount.get(brand) ?? 0) + 1;
+    chainCount.set(brand, n);
+    if (n >= CHAIN_MIN_STORES) surveyedChains.add(brand);
+  }
   for (const day of [...new Set([...carried.values()].map((c) => c.day))].sort().reverse()) {
     const candidates = chainCandidates(day).filter((s) => !surveyedChains.has(s.brand));
     chains.push(...computeChainPromotions(candidates, productsFile, day));
