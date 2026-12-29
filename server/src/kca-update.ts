@@ -390,8 +390,16 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   const today = options.today ?? kstNow().date;
   const current = storeIds(latest);
   const carried = new Map<string, { day: string; prices: KcaPriceTuple[] }>();
+  /** 판매점마다 가장 최근에 조사한 가격 전부 (끝난 할인가도 포함) — 전국 보통 가격을 매길 때 쓴다 */
+  const lastKnown: KcaPrice[] = [...latest.prices];
+  const knownStores = new Set(current);
   for (const raw of await savedBefore(latest.inspectDay)) {
     const found = new Map<string, KcaPriceTuple[]>();
+    const older = raw.prices.filter((p) => !knownStores.has(p.entpId));
+    for (const p of older) {
+      lastKnown.push(p);
+      knownStores.add(p.entpId);
+    }
     for (const p of raw.prices) {
       if (current.has(p.entpId) || carried.has(p.entpId)) continue;
       const tuple = carriedTuple(p, today);
@@ -543,12 +551,9 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     tiles.set(key, list);
   }
 
-  // 전국 보통 가격(중간값): 지금 화면에 쓰는 가격 전체로 계산한다
-  const typical = typicalPrices(
-    (function* () {
-      for (const list of byStore.values()) for (const [goodId, price] of list) yield { goodId, price };
-    })(),
-  );
+  // 전국 보통 가격(중간값). 화면에 싣는 가격만 쓰면 지난 조사의 끝난 할인가가 빠져 실제보다 비싸게 나오고
+  // "OO% 저렴"이 부풀려지므로, 가격 흐름과 똑같이 조사한 가격 전부로 계산한다
+  const typical = typicalPrices(lastKnown);
   const productsFile: KcaProductsFile = Object.fromEntries(
     products.map((p): [string, KcaProductsFile[string]] => {
       const t = typical[p.goodId];

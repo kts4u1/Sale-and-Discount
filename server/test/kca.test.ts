@@ -525,6 +525,30 @@ describe('참가격 하루 한 번 업데이트', () => {
     }
   });
 
+  it('일부가 빠진 조사에서도 보통 가격은 지난 조사의 할인가까지 넣어 흐름과 같은 기준으로 계산한다', async () => {
+    const keep = { ...PRICES };
+    const sale = { goodDcYn: 'Y', goodDcStartDay: '20261010', goodDcEndDay: '20261020' };
+    Object.assign(PRICES, {
+      // 10/16: 6곳 중 4곳이 1,000원 할인 (10/20 끝), 2곳은 2,000원
+      '20261016': {
+        '10': Array.from({ length: 6 }, (_, i) => (i < 4 ? [String(i + 1), 1000, sale] : [String(i + 1), 2000])),
+      },
+      // 10/23: 한 곳만 올라옴
+      '20261023': { '10': [['6', 2000]] },
+    });
+    try {
+      await run({ today: '2026-10-17' });
+      await run();
+      const products = JSON.parse(await readFile(path.join(outDir, 'products.json'), 'utf8'));
+      const history = JSON.parse(await readFile(path.join(outDir, 'history.json'), 'utf8')) as PriceHistoryFile;
+      expect(products['10'][2]).toBe(1000);
+      expect(history).toEqual({ days: ['2026-10-16'], prices: { '10': [1000] } });
+    } finally {
+      for (const k of Object.keys(PRICES)) delete PRICES[k];
+      Object.assign(PRICES, keep);
+    }
+  });
+
   it('새 조사일 자료가 아직 없으면 지난 조사일로 만든다', async () => {
     const r = await run({ today: '2026-10-31' }); // 10/30 자료 없음 → 10/23
     expect(r.manifest.inspectDay).toBe('2026-10-23');
