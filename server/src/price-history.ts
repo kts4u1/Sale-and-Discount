@@ -62,19 +62,28 @@ export function recordDay(cache: PriceHistoryCache, day: string, rows: PriceRow[
   cache.days[day] = { stores, prices: typicalPrices(rows) };
 }
 
-/** 오래된 날을 지우고, 화면에 쓸 모양으로 */
-export function buildHistoryFile(cache: PriceHistoryCache, latestDay: string): PriceHistoryFile {
+/**
+ * 오래된 날을 지우고, 화면에 쓸 모양으로.
+ * 마지막 날은 언제나 화면에 보이는 지금의 보통 가격(now)이다. 최신 조사에 일부 체인이 빠졌으면
+ * now 는 그 체인의 지난 조사 가격을 채워 계산한 값이라 흐름에 넣어도 튀지 않는다.
+ */
+export function buildHistoryFile(
+  cache: PriceHistoryCache,
+  latestDay: string,
+  now: Record<string, number>,
+): PriceHistoryFile {
   const oldest = addDays(latestDay, -HISTORY_DAYS);
   for (const day of Object.keys(cache.days)) if (day < oldest) delete cache.days[day];
   cache.empty = cache.empty.filter((d) => d >= oldest);
   const most = Math.max(0, ...Object.values(cache.days).map((d) => d.stores));
   const days = Object.keys(cache.days)
-    .filter((d) => cache.days[d].stores >= most * COMPLETE_SHARE)
+    .filter((d) => d !== latestDay && cache.days[d].stores >= most * COMPLETE_SHARE)
     .sort();
-  const ids = new Set(days.flatMap((d) => Object.keys(cache.days[d].prices)));
+  const columns = [...days.map((d) => cache.days[d].prices), now];
+  const ids = new Set(columns.flatMap((c) => Object.keys(c)));
   return {
-    days,
-    prices: Object.fromEntries([...ids].sort().map((id) => [id, days.map((d) => cache.days[d].prices[id] ?? null)])),
+    days: [...days, latestDay],
+    prices: Object.fromEntries([...ids].sort().map((id) => [id, columns.map((c) => c[id] ?? null)])),
   };
 }
 

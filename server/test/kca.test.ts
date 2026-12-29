@@ -542,7 +542,7 @@ describe('참가격 하루 한 번 업데이트', () => {
       const products = JSON.parse(await readFile(path.join(outDir, 'products.json'), 'utf8'));
       const history = JSON.parse(await readFile(path.join(outDir, 'history.json'), 'utf8')) as PriceHistoryFile;
       expect(products['10'][2]).toBe(1000);
-      expect(history).toEqual({ days: ['2026-10-16'], prices: { '10': [1000] } });
+      expect(history).toEqual({ days: ['2026-10-16', '2026-10-23'], prices: { '10': [1000, 1000] } });
     } finally {
       for (const k of Object.keys(PRICES)) delete PRICES[k];
       Object.assign(PRICES, keep);

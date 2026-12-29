@@ -592,7 +592,7 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
       log(`::notice::가격 흐름용 지난 조사를 받지 못했습니다 (다음 실행에서 다시): ${(err as Error).message}`);
     }
   }
-  const historyFile = buildHistoryFile(history, latest.inspectDay);
+  const historyFile = buildHistoryFile(history, latest.inspectDay, typical);
   await writePriceHistory(options.rawDir, history);
   log(
     `가격 흐름: 조사 ${historyFile.days.length}번 (${historyFile.days[0] ?? '-'} ~ ${historyFile.days.at(-1) ?? '-'})`,
