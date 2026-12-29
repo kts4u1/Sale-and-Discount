@@ -3,6 +3,7 @@ import type { LatLng, PriceCompareResponse } from '@sale-radar/shared';
 import { api } from '../api.ts';
 import { formatDistance, formatPrice, formatRadius, shortDay } from '../lib/format.ts';
 import { usePersistentState } from '../lib/storage.ts';
+import { PriceTrend } from './PriceTrend.tsx';
 import { Basket, type BasketEntry } from './Basket.tsx';
 
 interface Props {
@@ -127,6 +128,7 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
               </h3>
               <span className="muted small">
                 {g.entries.length}곳 · 평균 {formatPrice(g.avg)} · 차이 {formatPrice(g.max - g.min)}
+                {g.typicalPrice && ` · 전국 보통 ${formatPrice(g.typicalPrice)}`}
               </span>
               <button
                 type="button"
@@ -164,6 +166,7 @@ export function PriceCompare({ center, radius, kcaEnabled }: Props) {
                 </li>
               ))}
             </ol>
+            <PriceTrend productId={g.productId} compact />
           </section>
         ))}
       </div>

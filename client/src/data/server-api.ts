@@ -7,6 +7,7 @@ import type {
   GeocodeResult,
   NewsItem,
   PriceCompareResponse,
+  PriceHistoryPoint,
   ReverseGeocodeResult,
   SearchResponse,
   SourceStatus,
@@ -102,6 +103,9 @@ export const serverApi = {
     request<BasketResponse>(
       `/api/basket?${qs({ lat: lat.toFixed(6), lng: lng.toFixed(6), radius, ids: ids.join(',') })}`,
     ),
+
+  history: async (productId: string): Promise<PriceHistoryPoint[]> =>
+    (await request<{ points: PriceHistoryPoint[] }>(`/api/history?${qs({ id: productId })}`)).points,
 
   catalog: async (brand: string): Promise<CvsCatalog | null> => {
     try {

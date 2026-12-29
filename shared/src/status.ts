@@ -36,6 +36,22 @@ export function kcaStatus(manifest: KcaManifest | null, count = 0, now = Date.no
   });
 }
 
+/** 착한가격업소 자료 상태 (extra: 직접 넣은 CSV 업소 수) */
+export function goodPriceStatus(manifest: KcaManifest | null, extra = 0, count = 0): SourceStatus {
+  const info = manifest?.goodPrice;
+  const total = (info?.count ?? 0) + extra;
+  if (total === 0) {
+    return sourceStatus('goodprice', false, {
+      message: '착한가격업소 자료를 아직 받지 못했어요 (업데이트 작업이 자동으로 받아요)',
+    });
+  }
+  return sourceStatus('goodprice', true, {
+    count,
+    ...(info ? { updatedAt: info.updatedAt, ...(info.baseDate ? { baseDate: info.baseDate } : {}) } : {}),
+    message: `전국 ${total.toLocaleString()}곳${info?.baseDate ? ` · 메뉴 가격 ${info.baseDate} 기준` : ''}`,
+  });
+}
+
 /** 편의점 이달의 행사 목록 상태 */
 export function cvsSourceStatus(summaries: CvsSummary[] | undefined, count = 0, today = kstNow().date): SourceStatus {
   const list = currentCvs(summaries ?? [], today);

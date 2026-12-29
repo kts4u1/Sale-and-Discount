@@ -13,6 +13,11 @@ import {
   formatKoreanAddress,
   generateSampleData,
   goodPriceDeals,
+  goodPriceStatus,
+  goodPriceTileFile,
+  goodPriceTilesForCircle,
+  historyPoints,
+  mergeGoodPrice,
   chainTilesToStores,
   kcaBasket,
   kcaBrandPromotions,
@@ -45,6 +50,7 @@ import {
   type DealTypeId,
   type GeocodeResult,
   type GoodPriceFile,
+  type GoodPriceTileFile,
   type KcaBrandFile,
   type KcaChainTileFile,
   type KcaManifest,
@@ -54,6 +60,8 @@ import {
   type NewsItem,
   type NominatimPlace,
   type PriceCompareResponse,
+  type PriceHistoryFile,
+  type PriceHistoryPoint,
   type Reaction,
   type ReverseGeocodeResult,
   type SearchQuery,
@@ -139,6 +147,8 @@ async function kcaCvs(m: KcaManifest): Promise<CvsFile | null> {
   return file ? { ...file, catalogs: currentCvs(file.catalogs, kstNow().date) } : null;
 }
 
+let historyP: Promise<PriceHistoryFile | null> | null = null;
+
 let productsP: Promise<KcaProductsFile> | null = null;
 function kcaProducts(m: KcaManifest): Promise<KcaProductsFile> {
   productsP ??= getJson<KcaProductsFile>(versioned(m, 'products.json'))
@@ -204,6 +214,32 @@ const goodFile = () =>
     (v) => v ?? { stores: [] },
     () => ({ stores: [] }),
   ));
+
+const goodTileCache = new Map<string, Promise<GoodPriceTileFile | null>>();
+/** 반경 안의 착한가격업소: 전국 격자 + 직접 넣은 CSV */
+async function goodNearby(center: LatLng, radius: number): Promise<GoodPriceFile> {
+  const [m, extra] = await Promise.all([kcaManifest().catch(() => null), goodFile()]);
+  if (!m) return extra;
+  const tiles = await Promise.all(
+    goodPriceTilesForCircle(m, center, radius).map((key) => {
+      const url = `${DATA}kca/${goodPriceTileFile(key)}?v=${encodeURIComponent(m.goodPrice?.updatedAt ?? '')}`;
+      let p = goodTileCache.get(url);
+      if (!p) {
+        p = getJson<GoodPriceTileFile>(url).catch(() => {
+          goodTileCache.delete(url);
+          return null;
+        });
+        goodTileCache.set(url, p);
+      }
+      return p;
+    }),
+  );
+  return mergeGoodPrice(
+    m,
+    tiles.filter((t): t is GoodPriceTileFile => Boolean(t)),
+    extra,
+  );
+}
 
 /* ------------------------------ OpenStreetMap ------------------------------ */
 
@@ -302,7 +338,7 @@ export const staticApi = {
         cvsSourceStatus(m?.cvs),
         sourceStatus('community', true, { message: '이 기기에만 저장돼요' }),
         sourceStatus('brand', brand.promotions.length > 0),
-        sourceStatus('goodprice', good.stores.length > 0),
+        goodPriceStatus(m, good.stores.length),
         sourceStatus('sample', true),
         sourceStatus('osm', true),
         sourceStatus('kakao', false, { message: '정적 배포에서는 쓰지 않습니다 (서버로 실행하면 사용 가능)' }),
@@ -323,7 +359,7 @@ export const staticApi = {
       kcaNearby(center, radius).catch((err: Error) => err),
       osmStores(center, radius),
       brandFile(),
-      goodFile(),
+      goodNearby(center, radius),
       // 편의점 이달의 행사는 검색어가 있을 때 맞는 상품만 섞는다
       query.q
         ? kcaManifest()
@@ -353,10 +389,7 @@ export const staticApi = {
         : kcaStatus(kcaOk?.manifest ?? null, kcaDealList.length),
       sourceStatus('community', true, { count: localDeals.length, message: '이 기기에만 저장돼요' }),
       brandStatus,
-      sourceStatus('goodprice', true, {
-        count: goodR.deals.length,
-        message: good.stores.length === 0 ? '불러온 착한가격업소 데이터가 없습니다' : undefined,
-      }),
+      goodPriceStatus(kcaOk?.manifest ?? null, kcaOk ? 0 : good.stores.length, goodR.deals.length),
       sourceStatus('sample', true, {
         count: sample.deals.length,
         message: includeSample ? '가상의 매장·행사입니다' : '꺼짐',
@@ -433,6 +466,16 @@ export const staticApi = {
       ...r,
       source: kcaStatus(kca?.manifest ?? null, r.stores.length),
     };
+  },
+
+  async history(productId: string): Promise<PriceHistoryPoint[]> {
+    const m = await kcaManifest();
+    if (!m?.versions['history.json']) return [];
+    historyP ??= getJson<PriceHistoryFile>(versioned(m, 'history.json')).catch((err) => {
+      historyP = null;
+      throw err;
+    });
+    return historyPoints(await historyP, productId);
   },
 
   async catalog(brand: string): Promise<CvsCatalog | null> {

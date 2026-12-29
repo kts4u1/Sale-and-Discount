@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { CATEGORY_MAP, DEAL_SOURCE_SHORT, type DealView } from '@sale-radar/shared';
+import {
+  CATEGORY_MAP,
+  DEAL_SOURCE_SHORT,
+  TYPICAL_NOTICE_PCT,
+  cheaperThanTypical,
+  pricePerItem,
+  type DealView,
+} from '@sale-radar/shared';
 import { travelText } from './RadiusSelector.tsx';
 import { dealBadge, formatDistance, formatPeriod, formatPrice, formatTimeWindow, statusText } from '../lib/format.ts';
 
@@ -43,9 +50,8 @@ export function DealThumb({ deal, large }: { deal: Pick<DealView, 'imageUrl' | '
 /** 1+1, 2+1 은 "개당 가격"으로 실제 혜택을 보여준다 */
 export function perItemPrice(deal: Pick<DealView, 'type' | 'salePrice'>): number | undefined {
   if (deal.salePrice === undefined) return undefined;
-  if (deal.type === 'one_plus_one') return Math.round(deal.salePrice / 2);
-  if (deal.type === 'two_plus_one') return Math.round((deal.salePrice * 2) / 3);
-  return undefined;
+  if (deal.type !== 'one_plus_one' && deal.type !== 'two_plus_one') return undefined;
+  return pricePerItem(deal.salePrice, deal.type);
 }
 
 export function PriceLine({
@@ -75,6 +81,8 @@ export function PriceLine({
 export function DealCard({ deal, saved, onOpen, onToggleSave, highlighted, watched }: Props) {
   const st = statusText(deal);
   const timeWindow = formatTimeWindow(deal);
+  const cheaper = cheaperThanTypical(deal);
+  const moreMenu = deal.type === 'good_price' ? (deal.items ?? []).slice(1) : [];
   return (
     <article className={`deal-card ${highlighted ? 'highlighted' : ''} ${deal.isSample ? 'is-sample' : ''}`}>
       <button type="button" className="deal-main" onClick={() => onOpen(deal)} aria-label={`${deal.title} 자세히 보기`}>
@@ -84,7 +92,9 @@ export function DealCard({ deal, saved, onOpen, onToggleSave, highlighted, watch
             {watched && <span className="badge watch-badge">⭐ 관심</span>}
             <span className={`badge type type-${deal.type}`}>{dealBadge(deal)}</span>
             <span className={`badge status tone-${st.tone}`}>{st.text}</span>
-            <span className={`badge source source-${deal.source}`}>{DEAL_SOURCE_SHORT[deal.source]}</span>
+            {deal.type !== 'good_price' && (
+              <span className={`badge source source-${deal.source}`}>{DEAL_SOURCE_SHORT[deal.source]}</span>
+            )}
           </div>
           <h3 className="deal-title">{deal.title}</h3>
           <p className="deal-store">
@@ -97,9 +107,19 @@ export function DealCard({ deal, saved, onOpen, onToggleSave, highlighted, watch
               <span className="muted"> 외 {deal.otherStores.length}곳</span>
             )}
           </p>
-          <PriceLine deal={deal} />
+          {deal.type !== 'good_price' && <PriceLine deal={deal} />}
+          {moreMenu.length > 0 && (
+            <p className="deal-menu">{moreMenu.map((i) => `${i.name} ${formatPrice(i.price)}`).join(' · ')}</p>
+          )}
           <p className="deal-meta">
-            <span>📅 {formatPeriod(deal)}</span>
+            {deal.type === 'good_price' ? (
+              <span>{deal.store.categoryDetail?.split(' > ').at(-1)}</span>
+            ) : (
+              <span>📅 {formatPeriod(deal)}</span>
+            )}
+            {cheaper !== undefined && cheaper >= TYPICAL_NOTICE_PCT && (
+              <span className="good">전국 보통가보다 {cheaper}% 저렴</span>
+            )}
             {timeWindow && <span>⏰ {timeWindow}</span>}
             {deal.priceCompare && deal.salePrice !== undefined && deal.salePrice <= deal.priceCompare.min && (
               <span className="good">주변 최저가</span>

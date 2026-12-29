@@ -116,6 +116,18 @@ describe('편의점 행사 목록 보관', () => {
     expect(await loadCvsCatalogs({ rawDir, today: '2027-01-02', fetchers: [failing] })).toEqual([]);
   });
 
+  it('월초에 홈페이지가 아직 지난달 목록이면 이번 달 행사로 쓰지 않는다', async () => {
+    const load = (today: string, list: () => ReturnType<typeof items>) =>
+      loadCvsCatalogs({ rawDir, today, fetchers: [fetcher(async () => list())] });
+    await load('2026-12-30', () => items(100));
+    expect(await load('2027-01-01', () => items(100))).toEqual([]);
+    // 새 목록으로 바뀌면 바로 쓴다
+    const changed = items(100).map((i, n) => (n < 30 ? ([`새 ${i[0]}`, ...i.slice(1)] as typeof i) : i));
+    expect((await load('2027-01-02', () => changed))[0]).toMatchObject({ month: '2027-01' });
+    // 며칠이 지나도 같으면 정말 같은 행사로 본다
+    expect((await load('2027-02-06', () => changed))[0]).toMatchObject({ month: '2027-02' });
+  });
+
   it('너무 적게 찾으면(페이지 모양이 바뀜) 쓰지 않는다', async () => {
     const logs: string[] = [];
     const r = await loadCvsCatalogs({

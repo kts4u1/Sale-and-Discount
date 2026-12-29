@@ -37,6 +37,17 @@ const COLS = {
 
 export function goodPriceCategory(text: string | undefined): CategoryId {
   if (!text) return 'food';
+  // 행정안전부 업종 이름은 가게 이름보다 정확하다 ("OO마트식당" 은 마트가 아니라 음식점)
+  if (/(^|\s)(한식|중식|일식|양식)(\s|$)/.test(text)) return 'food';
+  if (/기타요식업/.test(text)) {
+    const c = categoryFromText(text);
+    return c === 'cafe' || c === 'bakery' ? c : 'food';
+  }
+  if (/기타비요식업/.test(text)) {
+    if (/사진|스튜디오/.test(text)) return 'etc'; // "들꽃사진관" 은 꽃집이 아니다
+    const c = categoryFromText(text.replace('기타비요식업', ''));
+    return c && !['food', 'cafe', 'bakery'].includes(c) ? c : 'etc';
+  }
   if (/미용|이용|헤어|네일|피부/.test(text)) return 'beauty';
   if (/세탁|목욕|숙박|사진|수선|열쇠|PC|노래/.test(text)) return 'etc';
   return categoryFromText(text) ?? (/식|음식|요리/.test(text) ? 'food' : 'etc');

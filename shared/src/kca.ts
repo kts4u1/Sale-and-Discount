@@ -12,8 +12,10 @@ import type { CategoryId, Deal, LatLng, PriceCompareGroup, Store, StoreWithDista
  * 아래 파일을 만든다. 앱은 이 파일만 읽으므로 검색할 때마다 API 를 부르지 않는다.
  *
  *   data/kca/manifest.json      갱신 시각, 조사일, 건수, 격자 목록, 파일별 해시
- *   data/kca/products.json      상품 id → [상품명, 용량]
+ *   data/kca/products.json      상품 id → [상품명, 용량, 전국 보통 가격]
+ *   data/kca/history.json       상품별 전국 보통 가격의 흐름 (조사일마다)
  *   data/kca/t/{격자}.json      약 2km 격자마다 판매점과 그 매장의 상품 가격
+ *   data/kca/g/{격자}.json      착한가격업소 (메뉴·가격)
  */
 
 export const KCA_SNAPSHOT_VERSION = 1;
@@ -85,8 +87,8 @@ export interface KcaChainTileFile {
 
 export const kcaChainTileFile = (key: string) => `s/${key}.json`;
 
-/** 상품 id → [상품명, 용량] */
-export type KcaProductsFile = Record<string, [string, string?]>;
+/** 상품 id → [상품명, 용량(없으면 ''), 전국 조사 매장 보통 가격(중간값)] */
+export type KcaProductsFile = Record<string, [string, string?, number?]>;
 
 export interface KcaManifest {
   version: typeof KCA_SNAPSHOT_VERSION;
@@ -118,6 +120,10 @@ export interface KcaManifest {
   chainTiles?: Record<string, number>;
   /** 체인 매장 위치를 받은 시각 */
   chainStoresUpdatedAt?: string;
+  /** 착한가격업소 격자 → 업소 수 (g/{격자}.json) */
+  goodTiles?: Record<string, number>;
+  /** 착한가격업소 자료 요약 */
+  goodPrice?: { count: number; baseDate?: string; updatedAt: string };
   /** 편의점 이달의 행사 (cvs.json) 요약 */
   cvs?: CvsSummary[];
   /** 파일 → 내용 해시 (주소의 ?v= 에 붙여 바뀐 파일만 새로 받게) */
@@ -233,6 +239,8 @@ export function computeChainPromotions(
         tags: ['참가격', '체인 공통'],
         source: 'kca',
         updatedAt: `${inspectDay}T00:00:00+09:00`,
+        productId: goodId,
+        typicalPrice: productTypical(products, goodId),
       });
     }
   }
@@ -296,6 +304,8 @@ export function kcaNearbyStores(tiles: KcaTileFile[], center: LatLng, radius: nu
 const productName = (products: KcaProductsFile, goodId: string) => products[goodId]?.[0] ?? `상품 ${goodId}`;
 const productUnit = (products: KcaProductsFile, goodId: string) => products[goodId]?.[1] || undefined;
 
+const productTypical = (products: KcaProductsFile, goodId: string) => products[goodId]?.[2] || undefined;
+
 /** 반경 안 매장의 할인·1+1 상품을 행사로. 같은 상품의 주변 가격 통계도 붙인다. */
 export function kcaDeals(nearby: KcaNearbyStore[], products: KcaProductsFile, inspectDay: string): Deal[] {
   const stats = new Map<string, { sum: number; min: number; max: number; n: number }>();
@@ -342,6 +352,8 @@ export function kcaDeals(nearby: KcaNearbyStore[], products: KcaProductsFile, in
         sourceUrl: 'https://www.price.go.kr',
         priceCompare:
           st && st.n >= 2 ? { avg: Math.round(st.sum / st.n), min: st.min, max: st.max, storeCount: st.n } : undefined,
+        productId: goodId,
+        typicalPrice: productTypical(products, goodId),
         createdAt,
         updatedAt: createdAt,
         likes: 0,
@@ -399,6 +411,7 @@ export function kcaCompare(
       min: Math.min(...prices),
       max: Math.max(...prices),
       avg: Math.round(prices.reduce((a, b) => a + b, 0) / prices.length),
+      typicalPrice: productTypical(products, goodId),
     };
   });
   result.sort((a, b) => b.entries.length - a.entries.length || a.productName.localeCompare(b.productName, 'ko'));
@@ -437,6 +450,8 @@ export function kcaBrandPromotions(
         tags: ['참가격'],
         source: 'kca',
         updatedAt: `${day}T00:00:00+09:00`,
+        productId: goodId,
+        typicalPrice: productTypical(products, goodId),
       });
     }
   }

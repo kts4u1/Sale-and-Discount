@@ -12,6 +12,9 @@ import {
   kcaDeals,
   currentCvs,
   cvsSearch,
+  goodPriceTileFile,
+  historyPoints,
+  goodPriceTilesForCircle,
   kcaNearbyStores,
   kcaTileFile,
   kcaTilesForCircle,
@@ -25,6 +28,9 @@ import {
   type BasketStore,
   type CvsCatalog,
   type CvsFile,
+  type GoodPriceTileFile,
+  type PriceHistoryFile,
+  type PriceHistoryPoint,
   type KcaBrandFile,
   type KcaChainTileFile,
   type KcaManifest,
@@ -311,6 +317,7 @@ export class KcaSource {
   private checkedAt = 0;
   private tiles = new Map<string, Promise<KcaTileFile | null>>();
   private cvsFile?: Promise<CvsFile | null>;
+  private historyFile?: Promise<PriceHistoryFile | null>;
 
   constructor(private readonly dir: string) {}
 
@@ -333,7 +340,9 @@ export class KcaSource {
     if (current && current.mtime === mtime) return this.loaded!;
     this.tiles.clear();
     this.chainTileCache.clear();
+    this.goodTileCache.clear();
     this.cvsFile = undefined;
+    this.historyFile = undefined;
     this.loaded = (async () => {
       if (!mtime) return null;
       const manifest = await readJson<KcaManifest>(manifestPath);
@@ -418,6 +427,13 @@ export class KcaSource {
     return file ? cvsSearch(file, q) : [];
   }
 
+  /** 상품의 전국 보통 가격 흐름 */
+  async history(productId: string): Promise<PriceHistoryPoint[]> {
+    if (!(await this.load())) return [];
+    this.historyFile ??= readJson<PriceHistoryFile>(path.join(this.dir, 'history.json')).then((v) => v ?? null);
+    return historyPoints(await this.historyFile, productId);
+  }
+
   /** 한 편의점 체인의 이달 행사 전체 */
   async catalog(brand: string): Promise<CvsCatalog | null> {
     return (await this.cvs())?.catalogs.find((c) => c.brand === brand) ?? null;
@@ -432,6 +448,25 @@ export class KcaSource {
     const r = await this.nearby(center, radius);
     if (!r) return null;
     return { ...kcaBasket(r.nearby, r.loaded.products, ids), manifest: r.loaded.manifest };
+  }
+
+  private goodTileCache = new Map<string, Promise<GoodPriceTileFile | null>>();
+
+  /** 반경을 덮는 착한가격업소 격자 */
+  async goodPriceTiles(center: LatLng, radius: number): Promise<GoodPriceTileFile[]> {
+    const loaded = await this.load();
+    if (!loaded) return [];
+    const tiles = await Promise.all(
+      goodPriceTilesForCircle(loaded.manifest, center, radius).map((key) => {
+        let p = this.goodTileCache.get(key);
+        if (!p) {
+          p = readJson<GoodPriceTileFile>(path.join(this.dir, goodPriceTileFile(key))).then((v) => v ?? null);
+          this.goodTileCache.set(key, p);
+        }
+        return p;
+      }),
+    );
+    return tiles.filter((t): t is GoodPriceTileFile => Boolean(t));
   }
 
   /** 본사(전국 공통) 가격의 할인·1+1 → 브랜드 행사 */

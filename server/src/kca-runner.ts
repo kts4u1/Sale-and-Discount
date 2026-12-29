@@ -50,6 +50,8 @@ export async function runKcaUpdate(config: AppConfigEnv, options: RunOptions = {
     overpassEndpoints: config.enableOsm ? config.overpassEndpoints : [],
     userAgent: config.userAgent,
     cvsFetchers: config.enableCvs ? CVS_FETCHERS : [],
+    goodPrice: config.enableGoodPrice,
+    historyBackfill: 1,
     log: options.log,
   });
 }

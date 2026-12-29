@@ -8,6 +8,7 @@ import {
   RADIUS_OPTIONS,
   SOURCE_LABELS,
   cvsSourceStatus,
+  goodPriceStatus,
   type AppConfig,
   type GeocodeResult,
   type ReverseGeocodeResult,
@@ -41,13 +42,14 @@ export interface AppDeps {
 export function createDeps(config: AppConfigEnv): AppDeps {
   const kakao = new KakaoSource(config);
   const nominatim = new NominatimSource(config);
+  const kca = new KcaSource(config.kcaDataDir);
   const sources: Sources = {
     osm: new OsmSource(config),
     kakao,
-    kca: new KcaSource(config.kcaDataDir),
+    kca,
     naver: new NaverSource(config),
     brand: new BrandPromotionSource(config),
-    goodprice: new GoodPriceSource(config),
+    goodprice: new GoodPriceSource(config, kca),
     community: new CommunityStore(config.dataDir),
   };
   return { sources, nominatim, search: new SearchService(config, sources) };
@@ -125,7 +127,7 @@ export function createApp(config: AppConfigEnv, deps: AppDeps = createDeps(confi
           cvsSourceStatus((await sources.kca.manifest())?.cvs),
           s('community', true),
           s('brand', (await sources.brand.count()) > 0),
-          s('goodprice', (await sources.goodprice.count()) > 0),
+          goodPriceStatus(await sources.kca.manifest(), await sources.goodprice.count()),
           s('sample', config.sampleMode !== 'off'),
           s('osm', sources.osm.enabled),
           s('kakao', sources.kakao.enabled, 'KAKAO_REST_API_KEY'),
@@ -219,6 +221,14 @@ export function createApp(config: AppConfigEnv, deps: AppDeps = createDeps(confi
         .filter((v) => /^[\w-]{1,20}$/.test(v))
         .slice(0, 30);
       res.json(await search.basket({ lat, lng }, radius, list));
+    }),
+  );
+
+  app.get(
+    '/api/history',
+    wrap(async (req, res) => {
+      const id = typeof req.query.id === 'string' ? req.query.id.slice(0, 20) : '';
+      res.json({ points: id ? await sources.kca.history(id) : [] });
     }),
   );
 

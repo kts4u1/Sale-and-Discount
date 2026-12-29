@@ -12,6 +12,7 @@ import { formatDistance, formatPeriod, formatPrice, formatTimeWindow, statusText
 import { DealThumb, PriceLine } from './DealCard.tsx';
 import { travelText } from './RadiusSelector.tsx';
 import { Sheet } from './Sheet.tsx';
+import { PriceTrend, TypicalPrice } from './PriceTrend.tsx';
 
 interface Props {
   deal: DealView | null;
@@ -148,13 +149,16 @@ export function DealDetail({
           </div>
         )}
         <h2 className="detail-title">{deal.title}</h2>
-        {deal.productName && deal.productName !== deal.title && <p className="muted">{deal.productName}</p>}
+        {deal.productName && deal.productName !== deal.title && deal.type !== 'good_price' && (
+          <p className="muted">{deal.productName}</p>
+        )}
 
         <div className="detail-price">
           <PriceLine deal={deal} large />
           {deal.originalPrice !== undefined && deal.salePrice !== undefined && deal.originalPrice > deal.salePrice && (
             <p className="good">{formatPrice(deal.originalPrice - deal.salePrice)} 아껴요</p>
           )}
+          <TypicalPrice deal={deal} />
           {pc && deal.salePrice !== undefined && (
             <div className="compare-box">
               <p>
@@ -175,6 +179,8 @@ export function DealDetail({
             </div>
           )}
         </div>
+
+        {deal.productId && <PriceTrend productId={deal.productId} />}
 
         <dl className="facts">
           <div>

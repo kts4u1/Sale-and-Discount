@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CvsFile, KcaManifest, KcaTileFile } from '@sale-radar/shared';
+import type { CvsFile, KcaManifest, KcaTileFile, PriceHistoryFile } from '@sale-radar/shared';
 import type { CvsFetcher } from '../src/cvs-events.ts';
 import { updateKcaSnapshot } from '../src/kca-update.ts';
 import { KcaApiError, KcaSource, normalizeServiceKey } from '../src/sources/kca.ts';
@@ -447,6 +447,44 @@ describe('참가격 하루 한 번 업데이트', () => {
         delete PRICES['20261225'];
       }
     });
+  });
+
+  it('전국 보통 가격과 지난 조사들의 흐름을 만든다', async () => {
+    // 매장 6곳이 파는 상품: 조사마다 값이 바뀜. 10/9 조사는 판매점이 적어서(일부만 올라옴) 흐름에서 빠진다
+    const day = (base: number, n = 6): Record<string, [string, number][]> => ({
+      '10': Array.from({ length: n }, (_, i): [string, number] => [String(i + 1), base + i * 100]),
+    });
+    const keep = { ...PRICES };
+    Object.assign(PRICES, {
+      '20261023': day(2000),
+      '20261016': day(2100),
+      '20261009': day(1000, 2),
+      '20260925': day(2400),
+    });
+    try {
+      const history = async () =>
+        JSON.parse(await readFile(path.join(outDir, 'history.json'), 'utf8')) as PriceHistoryFile;
+      const r = await run({ historyBackfill: 1 });
+      const products = JSON.parse(await readFile(path.join(outDir, 'products.json'), 'utf8'));
+      expect(products['10']).toEqual(['흰우유 1L', '1000ml', 2250]);
+      expect(products['20']).toEqual(['라면 5입']); // 파는 매장이 적으면 보통 가격을 매기지 않는다
+      expect((await history()).days).toEqual(['2026-10-16', '2026-10-23']);
+      // 한 번에 하나씩 더 받고, 자료가 없는 날은 다시 묻지 않는다
+      await run({ historyBackfill: 1 });
+      await run({ historyBackfill: 1 });
+      expect(await history()).toEqual({
+        days: ['2026-09-25', '2026-10-16', '2026-10-23'],
+        prices: { '10': [2650, 2350, 2250] },
+      });
+      expect(await new KcaSource(outDir).history('10')).toHaveLength(3);
+      expect(r.manifest.versions['history.json']).toBeTruthy();
+      // 매장 가격에도 보통 가격이 붙는다
+      const res = await new KcaSource(outDir).compare({ lat: 37.4985, lng: 127.028 }, 500, '우유');
+      expect(res!.groups[0].typicalPrice).toBe(2250);
+    } finally {
+      for (const k of Object.keys(PRICES)) delete PRICES[k];
+      Object.assign(PRICES, keep);
+    }
   });
 
   it('새 조사일 자료가 아직 없으면 지난 조사일로 만든다', async () => {

@@ -11,7 +11,8 @@ import { fetchText } from './lib/http.ts';
  *   (서버를 한국에서 돌리면 받아질 수 있다)
  * - GS25: 홈페이지 개편으로 행사 상품 목록 페이지가 없어졌다.
  *
- * 행사는 달마다 바뀌므로 받은 목록은 그 달에만 쓴다. 받기에 실패하면 같은 달에 받아 둔 목록을 쓴다.
+ * 행사는 달마다 바뀌므로 받은 목록은 그 달에만 쓴다. 월초에 지난달 목록이 그대로 있으면 바뀔 때까지 쓰지 않는다.
+ * 받기에 실패하면 같은 달에 받아 둔 목록을 쓴다.
  */
 
 export interface CvsFetchContext {
@@ -206,6 +207,15 @@ interface CvsCache {
 
 /** 지점마다 붙일 목록은 적어도 이만큼은 있어야 제대로 받은 것으로 본다 */
 const MIN_ITEMS = 10;
+/** 달이 바뀌고 며칠 동안은 홈페이지에 지난달 목록이 그대로 있을 수 있다 */
+const LATE_SWITCH_DAYS = 5;
+
+/** 거의 다(98% 이상) 같은 목록인지 */
+function sameList(a: CvsItemTuple[], b: CvsItemTuple[]): boolean {
+  const keys = new Set(b.map((i) => `${i[0]}|${i[1]}`));
+  const same = a.filter((i) => keys.has(`${i[0]}|${i[1]}`)).length;
+  return same >= Math.max(a.length, b.length) * 0.98;
+}
 
 export async function loadCvsCatalogs(options: LoadCvsOptions): Promise<CvsCatalog[]> {
   const log = options.log ?? (() => {});
@@ -243,6 +253,9 @@ export async function loadCvsCatalogs(options: LoadCvsOptions): Promise<CvsCatal
         const items = dedupe(await f.fetch({ get, log }));
         if (items.length < MIN_ITEMS)
           throw new Error(`행사 상품을 ${items.length}개밖에 찾지 못했습니다 (페이지 모양이 바뀌었을 수 있음)`);
+        const last = cache.catalogs[f.brand];
+        if (last && last.month !== month && Number(today.slice(8)) <= LATE_SWITCH_DAYS && sameList(items, last.items))
+          throw new Error('홈페이지가 아직 지난달 목록입니다');
         cache.catalogs[f.brand] = {
           brand: f.brand,
           month,

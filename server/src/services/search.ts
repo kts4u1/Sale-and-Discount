@@ -1,6 +1,7 @@
 import {
   assembleSearch,
   cvsSourceStatus,
+  goodPriceStatus,
   kcaStatus,
   sourceStatus,
   distanceMeters,
@@ -180,14 +181,14 @@ export class SearchService {
     const brandStatus = sourceStatus('brand', true, {
       message: ownBrand.promotions.length === 0 ? '등록된 브랜드 행사가 없습니다 (CSV로 추가 가능)' : undefined,
     });
-    const goodCount = await goodprice.count();
+    const goodS = goodR.status.ok
+      ? goodPriceStatus(manifest, await goodprice.count(), goodR.status.count)
+      : goodR.status;
     const sources: SourceStatus[] = [
       kcaS,
       communityR.status,
       brandStatus,
-      goodCount === 0
-        ? { ...goodR.status, message: '불러온 착한가격업소 데이터가 없습니다 (CSV로 추가 가능)' }
-        : goodR.status,
+      goodS,
       sourceStatus('sample', sampleAllowed, {
         ok: true,
         count: sample.deals.length,

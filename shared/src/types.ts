@@ -116,6 +116,10 @@ export interface Deal {
   /** 같은 브랜드 행사를 하는 다른 주변 매장 */
   otherStoreIds?: string[];
   priceCompare?: PriceCompare;
+  /** 참가격 상품 id (가격 흐름을 찾을 때) */
+  productId?: string;
+  /** 같은 상품의 전국 조사 매장 보통 가격(중간값) */
+  typicalPrice?: number;
   createdAt: string;
   updatedAt: string;
   likes: number;
@@ -269,6 +273,8 @@ export interface PriceCompareGroup {
   min: number;
   max: number;
   avg: number;
+  /** 전국 조사 매장 보통 가격(중간값) */
+  typicalPrice?: number;
 }
 
 export interface PriceCompareResponse {

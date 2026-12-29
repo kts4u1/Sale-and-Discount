@@ -9,6 +9,7 @@ import {
   type KstNow,
 } from './deal-utils.ts';
 import { mergeStores } from './merge.ts';
+import { cheaperThanTypical } from './typical.ts';
 import type {
   CategoryId,
   Deal,
@@ -31,7 +32,7 @@ import type {
 export const isReportedExpired = (d: Pick<Deal, 'expiredReports' | 'confirms'>) =>
   d.expiredReports >= 3 && d.expiredReports > d.confirms;
 
-/** 추천 점수: 할인율 + 지금 진행 중 + 마감 임박 + 가까움 + 사용자 확인 */
+/** 추천 점수: 할인율 + 지금 진행 중 + 마감 임박 + 가까움 + 전국 보통 가격보다 싼 정도 + 사용자 확인 */
 export function recommendScore(d: DealView, radius: number): number {
   return (
     d.effectiveDiscount +
@@ -41,6 +42,10 @@ export function recommendScore(d: DealView, radius: number): number {
     Math.min(d.confirms, 20) * 0.8 +
     Math.min(d.likes, 50) * 0.2 +
     (d.salePrice !== undefined ? 3 : 0) +
+    // 착한가격업소는 미용실·수리점보다 식당을 먼저
+    (d.type === 'good_price' && (d.category === 'food' || d.category === 'cafe') ? 12 : 0) +
+    // "할인" 이라도 전국 보통 가격보다 비싸면 뒤로, 정말 싸면 앞으로
+    Math.min(25, Math.max(-20, cheaperThanTypical(d) ?? 0)) * 0.6 +
     (d.status === 'later_today' ? 4 : 0)
   );
 }

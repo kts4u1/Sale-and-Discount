@@ -24,7 +24,7 @@ const HOW_TO: Record<string, { what: string; link?: { label: string; href: strin
   community: { what: '이 앱 사용자들이 직접 올린 동네 가게 행사' },
   brand: { what: '편의점·프랜차이즈 공통 행사 (운영자가 CSV로 등록)' },
   goodprice: {
-    what: '지자체가 지정한 착한가격업소의 대표 메뉴·가격 (운영자가 CSV로 등록)',
+    what: '행정안전부·지자체가 지정한 전국 착한가격업소(식당·미용실·세탁소 등)의 메뉴와 가격 (2주에 한 번 자동으로 받음)',
     link: {
       label: '공공데이터포털에서 "착한가격업소" 찾기',
       href: 'https://www.data.go.kr/tcs/dss/selectDataSetList.do?keyword=%EC%B0%A9%ED%95%9C%EA%B0%80%EA%B2%A9%EC%97%85%EC%86%8C',

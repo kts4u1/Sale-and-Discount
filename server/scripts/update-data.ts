@@ -44,9 +44,9 @@ try {
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
       `### 참가격 자료 ${r.fetchedPrices ? '새로 받음' : '보관본 사용'}\n\n` +
-        `| 조사일 | 매장 | 가격 | 할인 | 1+1 | 가격인하 | 편의점 행사 | API 호출 |\n|---|---|---|---|---|---|---|---|\n` +
+        `| 조사일 | 매장 | 가격 | 할인 | 1+1 | 가격인하 | 편의점 행사 | 착한가격업소 | API 호출 |\n|---|---|---|---|---|---|---|---|---|\n` +
         `| ${r.manifest.inspectDay} | ${t.located.toLocaleString()} | ${t.prices.toLocaleString()} | ${t.discounts} | ${t.onePlusOne} | ` +
-        `${t.priceDrops ?? 0} | ${(r.manifest.cvs ?? []).map((c) => `${c.brand} ${c.count}`).join(', ') || '-'} | ${r.apiCalls} |\n`,
+        `${t.priceDrops ?? 0} | ${(r.manifest.cvs ?? []).map((c) => `${c.brand} ${c.count}`).join(', ') || '-'} | ${r.manifest.goodPrice?.count.toLocaleString() ?? '-'} | ${r.apiCalls} |\n`,
     );
   }
 } catch (err) {

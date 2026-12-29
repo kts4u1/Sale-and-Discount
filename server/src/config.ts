@@ -56,6 +56,8 @@ export interface AppConfigEnv {
   enableOsm: boolean;
   /** 편의점 본사 홈페이지의 이달의 행사 목록 받기 (업데이트 작업) */
   enableCvs: boolean;
+  /** 전국 착한가격업소 받기 (업데이트 작업) */
+  enableGoodPrice: boolean;
   nominatimUrl: string;
   userAgent: string;
   sampleMode: SampleMode;
@@ -87,6 +89,7 @@ export function loadConfig(overrides: Partial<AppConfigEnv> = {}): AppConfigEnv 
     overpassEndpoints: list(env('OVERPASS_ENDPOINTS'), DEFAULT_OVERPASS_ENDPOINTS),
     enableOsm: env('ENABLE_OSM') !== 'false',
     enableCvs: env('ENABLE_CVS_EVENTS') !== 'false',
+    enableGoodPrice: env('ENABLE_GOOD_PRICE') !== 'false',
     nominatimUrl: env('NOMINATIM_URL') ?? 'https://nominatim.openstreetmap.org',
     userAgent: env('USER_AGENT') ?? 'SaleRadar/0.1 (+https://github.com/kts4u1/Sale-and-Discount)',
     sampleMode: parseSampleMode(env('SAMPLE_DATA')),

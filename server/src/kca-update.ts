@@ -10,9 +10,12 @@ import {
   KCA_SNAPSHOT_VERSION,
   compactCatalog,
   cvsSummary,
+  goodPriceTileFile,
   isPriceDrop,
   kstNow,
   type CvsFile,
+  type GoodPriceStore,
+  type GoodPriceTileFile,
   kcaTileFile,
   kcaTileKey,
   computeChainPromotions,
@@ -33,6 +36,15 @@ import { loadChainStores } from './chain-stores.ts';
 import { loadCvsCatalogs, type CvsFetcher } from './cvs-events.ts';
 import { readJson, writeJsonAtomic } from './lib/cache.ts';
 import { mapLimit } from './lib/http.ts';
+import { loadGoodPrice, type LoadGoodPriceOptions } from './goodprice-update.ts';
+import {
+  buildHistoryFile,
+  missingDays,
+  readPriceHistory,
+  recordDay,
+  typicalPrices,
+  writePriceHistory,
+} from './price-history.ts';
 import {
   KcaApiError,
   KcaClient,
@@ -61,6 +73,8 @@ import {
  * 5) 약 2km 격자로 나눠 파일을 만들고, 다 만든 뒤에 한 번에 바꿔 끼운다.
  *    할인 표시가 없어도 지난 조사보다 값이 내린 상품은 "가격인하"로 표시한다.
  * 6) 편의점 본사의 이달의 행사 목록(1+1, 2+1 …)도 받아 함께 넣는다.
+ * 7) 전국 착한가격업소의 메뉴·가격도 넣는다 (2주에 한 번만 받음).
+ * 상품마다 전국 보통 가격(중간값)과 지난 반년의 흐름도 계산한다.
  *
  * 받다가 실패하면 기존 스냅샷을 그대로 둔다.
  */
@@ -93,6 +107,10 @@ export interface UpdateOptions {
   userAgent?: string;
   /** 편의점 이달의 행사 목록을 받을 곳 (비우면 받지 않음) */
   cvsFetchers?: CvsFetcher[];
+  /** 전국 착한가격업소 받기 */
+  goodPrice?: boolean | Partial<LoadGoodPriceOptions>;
+  /** 가격 흐름을 위해 한 번 실행에 더 받아 둘 지난 조사 수 (반년 치가 차면 더 받지 않는다) */
+  historyBackfill?: number;
 }
 
 export interface UpdateResult {
@@ -524,8 +542,54 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     tiles.set(key, list);
   }
 
+  // 전국 보통 가격(중간값): 지금 화면에 쓰는 가격 전체로 계산한다
+  const typical = typicalPrices(
+    (function* () {
+      for (const list of byStore.values()) for (const [goodId, price] of list) yield { goodId, price };
+    })(),
+  );
   const productsFile: KcaProductsFile = Object.fromEntries(
-    products.map((p) => [p.goodId, p.unit ? [p.name, p.unit] : [p.name]] as const),
+    products.map((p): [string, KcaProductsFile[string]] => {
+      const t = typical[p.goodId];
+      return [p.goodId, t ? [p.name, p.unit ?? '', t] : p.unit ? [p.name, p.unit] : [p.name]];
+    }),
+  );
+
+  // 보통 가격의 흐름: 보관한 조사들 + 하루에 한 번씩 더 받는 지난 조사
+  const history = await readPriceHistory(options.rawDir);
+  for (const raw of [latest, ...(await savedBefore(latest.inspectDay))]) recordDay(history, raw.inspectDay, raw.prices);
+  if (!options.offline && options.historyBackfill) {
+    try {
+      let left = options.historyBackfill;
+      // 조사가 없는 금요일도 있어서 넉넉히 살펴본다
+      for (const day of missingDays(history, latest.inspectDay).slice(0, options.historyBackfill * 4)) {
+        if (left <= 0) break;
+        let found = false;
+        for (const goodId of spreadSample(goodIds, 5)) {
+          if ((await client.pricesByProduct(goodId, day)).length > 0) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          history.empty.push(day);
+          continue;
+        }
+        log(`가격 흐름: 지난 조사 ${day} 가격을 받습니다…`);
+        const raw = await fetchDay(client, goodIds, day, concurrency, () => {});
+        if (raw.failed.length > goodIds.length * 0.05) throw new Error(`상품 ${raw.failed.length}개를 받지 못함`);
+        recordDay(history, day, raw.prices);
+        left--;
+      }
+    } catch (err) {
+      // 흐름은 덤이라 실패해도 나머지 자료는 그대로 만든다 (다음 실행에서 이어서)
+      log(`::notice::가격 흐름용 지난 조사를 받지 못했습니다 (다음 실행에서 다시): ${(err as Error).message}`);
+    }
+  }
+  const historyFile = buildHistoryFile(history, latest.inspectDay);
+  await writePriceHistory(options.rawDir, history);
+  log(
+    `가격 흐름: 조사 ${historyFile.days.length}번 (${historyFile.days[0] ?? '-'} ~ ${historyFile.days.at(-1) ?? '-'})`,
   );
 
   // 체인 공통 행사: 같은 체인 조사 매장 대부분이 같은 할인을 하면 다른 지점에도 붙인다
@@ -602,8 +666,38 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     }
   }
 
+  // 7) 착한가격업소 (2주에 한 번. 실패해도 나머지 자료는 그대로 만든다)
+  const goodTiles = new Map<string, GoodPriceStore[]>();
+  let goodPrice: KcaManifest['goodPrice'];
+  if (options.goodPrice || options.offline) {
+    const good = await loadGoodPrice({
+      rawDir: options.rawDir,
+      offline: options.offline || !options.goodPrice,
+      log,
+      ...(typeof options.goodPrice === 'object' ? options.goodPrice : {}),
+    });
+    if (good) {
+      for (const s of good.stores) {
+        const key = kcaTileKey(s.lat, s.lng);
+        const list = goodTiles.get(key) ?? [];
+        list.push(s);
+        goodTiles.set(key, list);
+      }
+      goodPrice = {
+        count: good.stores.length,
+        ...(good.baseDate ? { baseDate: good.baseDate } : {}),
+        updatedAt: good.fetchedAt,
+      };
+    }
+  }
+
   const files = new Map<string, string>();
+  for (const [key, list] of goodTiles) {
+    const sorted = list.sort((a, b) => a.id.localeCompare(b.id));
+    files.set(goodPriceTileFile(key), JSON.stringify({ tile: key, stores: sorted } satisfies GoodPriceTileFile));
+  }
   files.set('products.json', JSON.stringify(productsFile));
+  files.set('history.json', JSON.stringify(historyFile));
   if (cvs) files.set('cvs.json', JSON.stringify(cvs));
   files.set('brands.json', JSON.stringify({ stores: brandStores, chains } satisfies KcaBrandFile));
   for (const [key, list] of chainTiles) {
@@ -635,8 +729,12 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
     ...(chainTiles.size > 0
       ? { chainTiles: Object.fromEntries([...chainTiles].map(([k, l]) => [k, l.length])), chainStoresUpdatedAt }
       : {}),
+    ...(goodPrice ? { goodTiles: Object.fromEntries([...goodTiles].map(([k, l]) => [k, l.length])), goodPrice } : {}),
     ...(cvs ? { cvs: cvs.catalogs.map(cvsSummary) } : {}),
-    versions: Object.fromEntries([...files].map(([f, content]) => [f, hash(content)])),
+    versions: Object.fromEntries(
+      // 착한가격업소 격자는 한꺼번에만 바뀌므로 goodPrice.updatedAt 하나로 충분하다 (manifest 크기를 줄임)
+      [...files].filter(([f]) => !f.startsWith('g/')).map(([f, content]) => [f, hash(content)]),
+    ),
   };
   files.set('manifest.json', JSON.stringify(manifest, null, 1));
 
@@ -663,7 +761,8 @@ export async function updateKcaSnapshot(options: UpdateOptions): Promise<UpdateR
   log(
     `완료: 조사일 ${manifest.inspectDay} · 매장 ${located.toLocaleString()}곳 · 본사(브랜드 공통) ${brandStores.length}곳 · 가격 ${manifest.totals.prices.toLocaleString()}건 · ` +
       `할인 ${discounts.toLocaleString()} · 1+1 ${onePlusOne.toLocaleString()} · 가격인하 ${priceDrops.toLocaleString()} · ` +
-      `편의점 행사 ${(cvs?.catalogs ?? []).map((c) => `${c.brand} ${c.items.length}`).join(', ') || '없음'} · API 호출 ${client.calls.total}번`,
+      `편의점 행사 ${(cvs?.catalogs ?? []).map((c) => `${c.brand} ${c.items.length}`).join(', ') || '없음'} · ` +
+      `착한가격업소 ${(goodPrice?.count ?? 0).toLocaleString()}곳 · API 호출 ${client.calls.total}번`,
   );
   return { manifest, fetchedPrices, apiCalls: client.calls.total, geocoded, unlocated };
 }

@@ -12,6 +12,8 @@
 #
 # - 이미 받은 조사일(매주 금요일)이면 다시 받지 않아 매일 돌려도 API 호출은 몇 번뿐이다.
 # - 편의점 본사 홈페이지의 이달의 행사 목록(1+1·2+1 …)도 매일 받는다 (키 필요 없음).
+# - 전국 착한가격업소(식당·미용실 등)의 메뉴·가격을 2주에 한 번 받는다 (키 필요 없음, 약 10분).
+# - 가격 흐름을 그리려고 지난 조사를 하루에 하나씩, 반년 치가 찰 때까지 더 받는다.
 # - 받은 원자료(.kca-raw)를 Actions 캐시에 보관하고, API 가 실패하면 보관본으로 다시 만든다.
 # - 둘 다 안 되면 배포하지 않으므로 지난번 사이트(데이터)가 그대로 남고, 실행은 실패로 표시돼 알림이 간다.
 name: 참가격 데이터 매일 업데이트
@@ -43,7 +45,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     outputs:
       pages: ${{ steps.pages.outputs.enabled }}
       data: ${{ steps.result.outputs.data }}
@@ -68,7 +70,7 @@ jobs:
         id: kca
         continue-on-error: true
         # 처음이나 매주 한 번은 전국 체인 매장 위치도 받아서 오래 걸릴 수 있다
-        timeout-minutes: 60
+        timeout-minutes: 85
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}

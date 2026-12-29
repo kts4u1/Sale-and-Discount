@@ -28,6 +28,10 @@ export interface BrandPromotion {
   updatedAt?: string;
   /** 상품 사진 */
   imageUrl?: string;
+  /** 참가격 상품 id */
+  productId?: string;
+  /** 전국 조사 매장 보통 가격 */
+  typicalPrice?: number;
 }
 
 export interface BrandPromotionFile {
@@ -85,6 +89,8 @@ export function brandPromotionDeals(data: BrandPromotionFile, nearbyStores: Stor
       source: promo.source ?? 'brand',
       sourceUrl: promo.sourceUrl,
       imageUrl: promo.imageUrl,
+      productId: promo.productId,
+      typicalPrice: promo.typicalPrice,
       otherStoreIds: others.map((s) => s.id),
       createdAt: promo.updatedAt ?? updatedAt,
       updatedAt: promo.updatedAt ?? updatedAt,

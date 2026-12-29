@@ -167,14 +167,16 @@ export default function App() {
     setLoading(true);
     setError(undefined);
     const run = async () => {
-      let res = await api.search(params, ctrl.signal);
-      if (autoExpand && res.deals.length === 0) {
-        for (const r of AUTO_EXPAND_STEPS.filter((step) => step > params.radius)) {
-          res = await api.search({ ...params, radius: r }, ctrl.signal);
-          if (res.deals.length > 0) break;
-        }
+      const first = await api.search(params, ctrl.signal);
+      // 착한가격업소는 "할인 행사"가 아니므로, 따로 고르거나 검색하지 않았다면 그것만 있을 때도 넓혀서 찾는다
+      const plain = !params.q && params.categories.length === 0 && params.types.length === 0;
+      const enough = (r: SearchResponse) => r.deals.some((d) => !plain || d.type !== 'good_price');
+      if (!autoExpand || enough(first)) return first;
+      for (const r of AUTO_EXPAND_STEPS.filter((step) => step > params.radius)) {
+        const wider = await api.search({ ...params, radius: r }, ctrl.signal);
+        if (enough(wider)) return wider;
       }
-      return res;
+      return first;
     };
     run()
       .then((res) => {
@@ -282,6 +284,8 @@ export default function App() {
     return hits;
   }, [deals, watchOf, watchWords.length]);
   const catalogs = data?.catalogs ?? [];
+  const goodCount = stats?.byType.good_price ?? 0;
+  const goodOnly = types.length === 1 && types[0] === 'good_price';
   const filtersActive = categories.length + types.length > 0 || activeOnly || minDiscount > 0 || q.trim() !== '';
   const naverEnabled = config?.sources.find((s) => s.id === 'naver')?.enabled ?? false;
   const kcaEnabled = config?.sources.find((s) => s.id === 'kca')?.enabled ?? false;
@@ -460,7 +464,7 @@ export default function App() {
 
                 {expandedRadius && (
                   <div className="notice info">
-                    선택한 <strong>{formatRadius(radius)}</strong> 안에는 행사가 없어{' '}
+                    선택한 <strong>{formatRadius(radius)}</strong> 안에는 할인 행사가 없어{' '}
                     <strong>{formatRadius(expandedRadius)}</strong>까지 넓혀서 가장 가까운 행사를 찾았어요.{' '}
                     <button type="button" className="link-btn" onClick={() => setAutoExpand(false)}>
                       {formatRadius(radius)} 안만 보기
@@ -500,7 +504,22 @@ export default function App() {
                   </div>
                 )}
 
-                {catalogs.length > 0 && !q && (
+                {goodCount > 0 && !q && (
+                  <button
+                    type="button"
+                    className={`good-strip ${goodOnly ? 'on' : ''}`}
+                    aria-pressed={goodOnly}
+                    onClick={() => setTypes(goodOnly ? [] : ['good_price'])}
+                  >
+                    <span>
+                      🍚 <strong>착한가격업소 {goodCount}곳</strong>
+                      <span className="muted small"> 지자체가 뽑은 싼 식당·미용실</span>
+                    </span>
+                    <span className="good-strip-cta">{goodOnly ? '전체 보기' : '메뉴·가격 보기 ›'}</span>
+                  </button>
+                )}
+
+                {catalogs.length > 0 && !q && !goodOnly && (
                   <section className="catalog-strip" aria-label="편의점 이달의 행사">
                     {catalogs.map((c) => (
                       <button key={c.brand} type="button" className="catalog-card" onClick={() => setCatalogOpen(c)}>
